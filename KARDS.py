@@ -69,6 +69,39 @@ APP_TITLE = "KARDS 简化版 - 二战卡牌对战"
 # 升位规则: 某位 +1 后, 其右侧所有位清零（如卡牌更新 1.01.00.000）
 # 升级工具: python debug/bump_version.py a|b|c|d （自动改此处并提交 git）
 VERSION = (1, 7, 0, 0)
+# 握手上报给服务器：大厅/在线列表里能看出对方是不是旧版（旧版没有休战大厅）
+account.set_client_ver(".".join(map(str, VERSION)))
+
+
+def fit_geometry(win, spec):
+    """把 "WxH" 几何串收紧到当前屏幕可用区域（小屏按钮不被顶出屏幕）。
+
+    窗口标题栏 + 任务栏要留 ~100px，否则 800 高的窗口在 1366×768 /
+    1920×1080(150% 缩放 = 1280×720) 上底部按钮直接出界 —— 用户实测
+    「开始战斗按钮卡出页面」。
+    """
+    try:
+        w, h = (int(v) for v in spec.lower().split("x"))
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        w, h = min(w, max(640, sw - 24)), min(h, max(480, sh - 100))
+        win.geometry(f"{w}x{h}")
+    except Exception:                          # noqa: BLE001
+        try:
+            win.geometry(spec)
+        except Exception:                      # noqa: BLE001
+            pass
+
+
+def fit_minsize(win, w, h):
+    """最小尺寸同样不能大过屏幕。"""
+    try:
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        win.minsize(min(w, max(640, sw - 24)), min(h, max(480, sh - 100)))
+    except Exception:                          # noqa: BLE001
+        try:
+            win.minsize(w, h)
+        except Exception:                      # noqa: BLE001
+            pass
 
 # 字族：客户机器可能没有微软雅黑（精简版/英文 Windows），tkinter 显式指定
 # 字族时不会跨族回退，中文会渲染成方块。App 启动时 ensure_tk_cjk_font()
@@ -484,8 +517,8 @@ class App(tk.Tk):
         theme.sync(globals())
         self.title(APP_TITLE)
         self.configure(bg=BG)
-        self.geometry("1200x800")
-        self.minsize(1024, 680)
+        fit_geometry(self, "1200x800")
+        fit_minsize(self, 1024, 680)
         # 启动即全屏（F11 随时切回窗口模式）。调试双开 / 自动化测试用
         # --no-fullscreen 跳过，否则测试会把真机屏幕整个占掉。
         if ("--debug-on-net" not in sys.argv
@@ -1224,7 +1257,7 @@ class App(tk.Tk):
         win.role = "rank"
         win.title(i18n.t("rank_title"))
         win.configure(bg=BG)
-        win.geometry("880x740")
+        fit_geometry(win, "880x740")
         win.minsize(820, 680)
         win.transient(self)
 
@@ -1406,7 +1439,7 @@ class App(tk.Tk):
         win.role = "shop"
         win.title(i18n.t("shop_title"))
         win.configure(bg=BG)
-        win.geometry("1040x820")
+        fit_geometry(win, "1040x820")
         win.minsize(960, 740)
         win.transient(parent or self)
 
@@ -1612,7 +1645,7 @@ class App(tk.Tk):
         win.role = "quests"
         win.title(i18n.t("quest_title"))
         win.configure(bg=BG)
-        win.geometry("660x560")
+        fit_geometry(win, "660x560")
         win.minsize(600, 480)
         win.transient(self)
 
@@ -1961,7 +1994,7 @@ class App(tk.Tk):
         win.role = "music_pick_%s" % scene
         win.title(i18n.t("music_pick_title"))
         win.configure(bg=BG)
-        win.geometry("400x470")
+        fit_geometry(win, "400x470")
         win.transient(self)
         tk.Label(win, text="%s · %s" % (i18n.t("music_pick_title"),
                                         i18n.t("music_pick_" + scene)),
@@ -2079,7 +2112,7 @@ class App(tk.Tk):
         win.role = "account"                # 便于查找/测试定位
         win.title(i18n.t("account_title"))
         win.configure(bg=BG)
-        win.geometry("380x360")
+        fit_geometry(win, "380x360")
         win.transient(self)
         tk.Label(win, text=i18n.t("account_title"), bg=BG, fg=TEXT,
                  font=FONT_XL).pack(pady=(18, 8))
@@ -2256,7 +2289,7 @@ class App(tk.Tk):
         win.role = "chpw"
         win.title(i18n.t("chpw_title"))
         win.configure(bg=BG)
-        win.geometry("420x330")
+        fit_geometry(win, "420x330")
         win.transient(self)
 
         tk.Label(win, text=i18n.t("chpw_title"), bg=BG, fg=TEXT,
@@ -2318,7 +2351,7 @@ class App(tk.Tk):
         win.role = "bind_email"
         win.title(i18n.t("bind_title"))
         win.configure(bg=BG)
-        win.geometry("420x330")
+        fit_geometry(win, "420x330")
         win.transient(self)
 
         tk.Label(win, text=i18n.t("bind_title"), bg=BG, fg=TEXT,
@@ -2373,7 +2406,7 @@ class App(tk.Tk):
         win.role = "forgot_pw"
         win.title(i18n.t("forgot_title"))
         win.configure(bg=BG)
-        win.geometry("420x400")
+        fit_geometry(win, "420x400")
         win.transient(self)
 
         tk.Label(win, text=i18n.t("forgot_title"), bg=BG, fg=TEXT,
@@ -2483,7 +2516,7 @@ class App(tk.Tk):
         win.role = "acct_del"
         win.title(i18n.t("acct_del_title"))
         win.configure(bg=BG)
-        win.geometry("480x470")
+        fit_geometry(win, "480x470")
         win.resizable(False, False)
         win.transient(parent or self)
 
@@ -2819,7 +2852,7 @@ class App(tk.Tk):
         win.role = "theme_editor"
         win.title(i18n.t("tpl_editor_title"))
         win.configure(bg=BG)
-        win.geometry("780x700")
+        fit_geometry(win, "780x700")
         win.minsize(740, 640)
         win.transient(self)
         try:
@@ -3034,7 +3067,7 @@ class App(tk.Tk):
         win.role = "start_settings"
         win.title(i18n.t("settings_title"))
         win.configure(bg=BG)
-        win.geometry("980x700")
+        fit_geometry(win, "980x700")
         win.minsize(920, 620)
         win.transient(self)
         try:
@@ -3176,7 +3209,7 @@ class App(tk.Tk):
         win.role = "update"
         win.title(i18n.t("update_title"))
         win.configure(bg=BG)
-        win.geometry("440x400")
+        fit_geometry(win, "440x400")
         win.transient(self)
         win.protocol("WM_DELETE_WINDOW", lambda: self._close_update_dialog())
 
@@ -3436,7 +3469,7 @@ class App(tk.Tk):
         win.role = "musicpack"
         win.title(i18n.t("mpk_pack_title"))
         win.configure(bg=BG)
-        win.geometry("620x460")
+        fit_geometry(win, "620x460")
         win.minsize(560, 420)
         win.transient(self)
 
@@ -3710,7 +3743,7 @@ class App(tk.Tk):
         win.role = "keyword_guide"          # 便于查找/测试定位本类窗口
         win.title(i18n.t("kw_title"))
         win.configure(bg=BG)
-        win.geometry("620x660")
+        fit_geometry(win, "620x660")
         win.minsize(520, 420)
         win.transient(self)
         tk.Label(win, text=i18n.t("kw_title"), bg=BG, fg=TEXT,
@@ -4793,13 +4826,21 @@ class App(tk.Tk):
             tk.Label(row, text=("⭐ " if me else "· ") + name, bg=PANEL,
                      fg=GOLD if me else TEXT, font=FONT_S, anchor="w"
                      ).pack(side="left")
+            # 版本一眼可见：旧版没有休战大厅，朋友「在线却隐身」多半就是这个
+            ver = str(p.get("ver") or "")
+            if ver:
+                tk.Label(row, text="v" + ver, bg=PANEL,
+                         fg=DIM if ver == ".".join(map(str, VERSION)) else WARN,
+                         font=FONT_S).pack(side="left", padx=(6, 0))
             rk = p.get("rank") or {}
             if rk.get("tier"):
                 tk.Label(row, text=i18n.t("player_rank", tier=rk["tier"]),
                          bg=PANEL, fg=ACCENT, font=FONT_S
                          ).pack(side="left", padx=(8, 0))
-            tk.Label(row, text=(i18n.t("player_ingame") if p.get("in_game")
-                                else i18n.t("player_idle")), bg=PANEL, fg=DIM,
+            state = (i18n.t("player_ingame") if p.get("in_game")
+                     else i18n.t("player_in_hall") if p.get("in_hall")
+                     else i18n.t("player_idle"))
+            tk.Label(row, text=state, bg=PANEL, fg=DIM,
                      font=FONT_S).pack(side="right")
             tk.Label(row, text=i18n.t("player_stats", w=st.get("win", 0),
                                       l=st.get("lose", 0), d=st.get("draw", 0)),
@@ -5011,9 +5052,12 @@ class App(tk.Tk):
         left_t.pack(side="left")
         tk.Label(left_t, text=f"组建 {nation} 卡组", bg=BG, fg=TEXT,
                  font=(FONT_FAMILY, 20, "bold")).pack(anchor="w")
+        # ⚠ 副标题不给 wraplength 会把左块撑到 ~600px，右侧七个按钮被挤出
+        # 屏幕（用户报「开始战斗按钮卡出页面」）。窄屏下左块固定 250px 换行。
         tk.Label(left_t, text=f"总部卡：{hq.name}（{hq.hp} HP）｜{hq.perk_desc}｜"
                               f"可用：{nation} + 盟国（意大利/法国/芬兰/波兰/澳新军团）",
-                 bg=BG, fg=DIM, font=FONT_S).pack(anchor="w")
+                 bg=BG, fg=DIM, font=FONT_S, wraplength=250,
+                 justify="left").pack(anchor="w")
         right_t = tk.Frame(top, bg=BG)
         right_t.pack(side="right")
         self.deck_count_lbl = tk.Label(right_t, text="", bg=BG, fg=GOLD,
@@ -5214,7 +5258,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title(i18n.t("btn_import"))
         win.configure(bg=BG)
-        win.geometry("640x520")
+        fit_geometry(win, "640x520")
         tk.Label(win, text=i18n.t("import_prompt"), bg=BG, fg=TEXT,
                  font=FONT_B).pack(anchor="w", padx=14, pady=(12, 2))
         tk.Label(win, text=i18n.t("import_hint"),
@@ -5257,7 +5301,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         win.title(i18n.t("btn_load"))
         win.configure(bg=BG)
-        win.geometry("420x420")
+        fit_geometry(win, "420x420")
         tk.Label(win, text=i18n.t("load_title", nation=self.deck_nation),
                  bg=BG, fg=TEXT, font=FONT_B).pack(anchor="w", padx=14, pady=(12, 6))
         if not names:
@@ -5316,6 +5360,7 @@ class App(tk.Tk):
         # 清掉之后对手不会重发 ready，主机就永远等不到"对手已就绪"，
         # 双方一起卡在「等待对手准备」——典型症状就是"两边都准备了却开不了"。
         self._mp_me_ready = True
+        self._mp_ready_since = time.time()   # 等待对手准备的看门狗起点
         self.mp_link.send({"m": "ready", "nation": self.deck_nation,
                            "deck": self.mp_my_deck})
         self._lobby_log(i18n.t("mp_log_ready_sent"))
@@ -5374,6 +5419,16 @@ class App(tk.Tk):
             self._lobby_log(i18n.t("mp_log_seed_host"))
             self._mp_launch(seed)
             return
+        # ⚠ 看门狗：混合版本时对方旧客户端可能根本没走到 ready（甚至已
+        # 静默回菜单），没有超时就是永远卡在「等待对手准备」的半死页面。
+        if (self.mp_opp is None
+                and time.time() - getattr(self, "_mp_ready_since", time.time()) > 60):
+            self._mp_ready_since = time.time() + 60     # 60s 后再问一次
+            if not messagebox.askyesno(i18n.t("mp_wait_timeout"),
+                                       i18n.t("mp_wait_timeout_body")):
+                self._lobby_log("⚠ 等待对手超时，已返回大厅")
+                self._mp_cleanup_to_menu()
+                return
         self._schedule("_t_hello", 200, self._mp_poll_hello)
 
     def _mp_launch(self, seed):
@@ -6077,7 +6132,7 @@ class App(tk.Tk):
         win.role = "theme"
         win.title(i18n.t("theme_section"))
         win.configure(bg=BG)
-        win.geometry("800x600")
+        fit_geometry(win, "800x600")
         win.transient(self)
         head = tk.Frame(win, bg=BG)
         head.pack(fill="x", padx=22, pady=(18, 6))
@@ -6108,7 +6163,7 @@ class App(tk.Tk):
         win.role = "ingame_settings"
         win.title(i18n.t("settings_title"))
         win.configure(bg=BG)
-        win.geometry("360x720")
+        fit_geometry(win, "360x720")
         win.transient(self)
         tk.Label(win, text=i18n.t("settings_title"), bg=BG, fg=TEXT,
                  font=FONT_XL).pack(pady=(16, 6))

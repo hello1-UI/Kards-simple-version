@@ -547,7 +547,9 @@ def lobby_snapshot():
         try:
             snap.append({"name": c.name, "stats": DB.stats(c.name),
                          "rank": _rank_brief(c.name),
-                         "in_game": c.room is not None})
+                         "in_game": c.room is not None,
+                         "in_hall": bool(getattr(c, "in_hall", False)),
+                         "ver": getattr(c, "ver", "") or ""})
         except Exception:            # noqa: BLE001  单个玩家查询失败不该拖垮大厅
             continue
     return snap
@@ -586,15 +588,31 @@ def hall_snapshot():
     return snap
 
 
+def hall_outside():
+    """在线但**没进**走动大厅的玩家名单（门口围观者）。
+
+    用户报「有朋友在线就是看不到」：朋友可能还停在联机大厅页，或客户端
+    版本过旧（旧版没有走动大厅）。把这些人以 "outside" 附在 hall_state
+    里，新客户端把他们画在门口并提示原因 —— 看得见，才知道该叫谁进来。
+    """
+    with LOBBY_LOCK:
+        clients = [c for c in list(CLIENTS.values())
+                   if c.alive and c.name and not getattr(c, "in_hall", False)
+                   and c.room is None]
+    return [{"name": c.name, "ver": getattr(c, "ver", "") or ""}
+            for c in clients]
+
+
 def broadcast_hall():
     """把走动大厅快照推给所有在场的玩家（位置/气泡变化时调用）"""
     snap = hall_snapshot()
+    outside = hall_outside()
     with LOBBY_LOCK:
         targets = [c for c in list(CLIENTS.values())
                    if getattr(c, "in_hall", False) and c.alive]
     for c in targets:
         try:
-            c.send({"m": "hall_state", "players": snap})
+            c.send({"m": "hall_state", "players": snap, "outside": outside})
         except Exception:            # noqa: BLE001
             continue
 
@@ -644,6 +662,7 @@ class ClientHandler(socketserver.BaseRequestHandler):
         self.hy = 0.0
         self.hchat = None       # 最近一条聊天文本（带时间戳，过期不再下发）
         self.hchat_t = 0.0
+        self.ver = ""           # 客户端版本号（握手时上报，大厅/房间展示用）
         self.last_rx = time.time()
         self._buf = b""
 
@@ -739,6 +758,10 @@ class ClientHandler(socketserver.BaseRequestHandler):
             self.send({"m": "auth_err", "err": "协议错误：首条消息必须是 login/register/resume"})
             return "close"
         t = msg.get("m")
+        # 客户端版本随握手一起上报（login/register/resume 都带）。
+        # 大厅里能看出「谁还是旧版」—— 朋友隐身问题的一半答案。
+        if t in ("login", "register", "resume"):
+            self.ver = str(msg.get("ver") or "")[:24]
         log(f"握手请求({self.client_address[0]}): t={t} user={msg.get('user')!r}")
 
         # ---- 未登录的一次性流程：找回密码（发码 / 重置）----
@@ -1205,8 +1228,15 @@ class ClientHandler(socketserver.BaseRequestHandler):
             return
         with LOBBY_LOCK:
             tgt = CLIENTS.get(to)
-            ok = (tgt is not None and tgt.alive and tgt.in_hall
-                  and tgt.room is None and tgt is not self)
+            online = tgt is not None and tgt.alive and tgt.room is None
+            ok = (online and tgt.in_hall and tgt is not self)
+        if online and not ok:
+            # 对方在线但没进走动大厅：给发邀请的人一句能看懂的提示，
+            # 而不是笼统的「消失」（用户报：朋友在线却像人间蒸发）
+            self.send({"m": "err",
+                       "err": f"{to} 在线，但还没进入休战大厅"
+                              "（让对方进大厅或更新版本后再邀请）"})
+            return
         if not ok:
             self.send({"m": "hall_gone", "to": to})
             return

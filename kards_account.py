@@ -43,6 +43,16 @@ _BACKEND = "local"      # "local" / "server"
 _REMOTE = None          # 服务器连接对象（见 set_remote），需要有 .request()/.send()/.alive
 _TOKEN = None           # 服务器会话令牌
 _SERVER = None          # 服务器地址（host:port），用于校验缓存令牌是否同一台服务器
+
+# 客户端版本号（KARDS.py 启动时经 set_client_ver 注入）。
+# 随 login/register/resume 上报服务器 → 大厅里能看出谁还是旧版。
+CLIENT_VER = ""
+
+
+def set_client_ver(v):
+    """由 GUI 在启动时注入版本字符串（如 "1.7.0.0"）。"""
+    global CLIENT_VER
+    CLIENT_VER = str(v or "")[:24]
 _CACHED = None          # 内存中的本地账号库
 
 # ---- 游客（未登录）身份 -------------------------------------------------------
@@ -272,7 +282,8 @@ def _try_resume():
     if d.get("server") and _SERVER and not _same_server(d["server"], _SERVER):
         return None                      # 换了服务器，旧令牌无效
     try:
-        rep = _rpc({"m": "resume", "token": tok}, key="resume")
+        rep = _rpc({"m": "resume", "token": tok, "ver": CLIENT_VER},
+                   key="resume")
     except Exception:
         return None
     if isinstance(rep, dict):
@@ -329,7 +340,8 @@ def _rpc(msg, timeout=6.0, key=None):
 def _remote_register(name, pw):
     # ⚠ 服务器读的字段是 "user"，不是 "name"（见 kards_server.handshake）。
     # 应答里回显的也是 "user"。
-    rep = _rpc({"m": "register", "user": name, "pw": pw}, key="register")
+    rep = _rpc({"m": "register", "user": name, "pw": pw, "ver": CLIENT_VER},
+               key="register")
     if rep is None:
         return None                      # 服务器不可用 → 交给调用方回退
     if rep.get("m") == "auth_ok":
@@ -339,7 +351,8 @@ def _remote_register(name, pw):
 
 
 def _remote_login(name, pw):
-    rep = _rpc({"m": "login", "user": name, "pw": pw}, key="login")
+    rep = _rpc({"m": "login", "user": name, "pw": pw, "ver": CLIENT_VER},
+               key="login")
     if rep is None:
         return None
     if rep.get("m") == "auth_ok":

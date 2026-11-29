@@ -116,6 +116,10 @@ class HallView:
         # 出生点：房间中下部靠左
         self.me = {"x": 200.0, "y": 560.0}
         self.others = {}                   # name -> dict(x,y,tx,ty,chat,chat_t)
+        self.outside = []                  # 在线但没进走动大厅的人（门口灰头像）
+        self._scale = 1.0                  # 小屏缩放（内部仍按 1280x800 逻辑坐标）
+        self._win_size = (self.W, self.H)
+        self._buffer = None
         self.running = True
         self.result = None
         self.matched = None
@@ -187,6 +191,9 @@ class HallView:
         m = msg.get("m")
         if m == "hall_state":
             self._apply_state(msg.get("players") or [])
+            self.outside = [p for p in (msg.get("outside") or [])
+                            if isinstance(p, dict) and p.get("name")
+                            and p.get("name") != self.me_name]
         elif m == "hall_invite":
             if self.mode in ("roam", "menu"):
                 self.mode = "invite"
@@ -247,9 +254,49 @@ class HallView:
 
     # ------------------------------------------------------------ 主循环
 
+    def _fit_window(self):
+        """小屏适配：逻辑坐标仍 1280×800，窗口按可用屏幕等比缩小。
+
+        用户报「屏幕太小，按钮卡出屏幕」—— 大厅固定 1280×800，在
+        1366×768 / 1920×1080(150% 缩放) 上底部直接出界。整帧离屏绘制后
+        平滑缩放贴到窗口，鼠标坐标反向映射，所有交互逻辑零改动。
+        """
+        w, h = self.W, self.H
+        self._scale, self._buffer = 1.0, None
+        try:
+            info = pygame.display.Info()
+            sw, sh = info.current_w, info.current_h
+            if sw > 0 and sh > 0:
+                s = min(1.0, (sw - 24) / self.W, (sh - 100) / self.H)
+                if s < 1.0:
+                    self._scale = s
+                    w = max(320, int(self.W * s))
+                    h = max(240, int(self.H * s))
+                    self._buffer = pygame.Surface((self.W, self.H))
+        except Exception:                          # noqa: BLE001 无头测试/异常环境
+            pass
+        self._win_size = (w, h)
+        return self._win_size
+
+    def _scale_event(self, ev):
+        """鼠标事件坐标从窗口像素映射回 1280×800 逻辑坐标。"""
+        if (self._buffer is None or not hasattr(ev, "pos")
+                or getattr(ev, "type", None) not in (
+                    pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION,
+                    pygame.MOUSEBUTTONUP)):
+            return ev
+        try:
+            w, h = self._win_size
+            x, y = ev.pos
+            ev.pos = (x * self.W / w, y * self.H / h)
+        except Exception:                          # noqa: BLE001
+            pass
+        return ev
+
     def run(self, pump=None, fps=60, max_frames=None):
         pygame.init()
-        self.screen = pygame.display.set_mode((self.W, self.H))
+        win_w, win_h = self._fit_window()
+        self.screen = pygame.display.set_mode((win_w, win_h))
         pygame.display.set_caption("KARDS 简化版 — " + i18n.t("hall_title"))
         self.clock = pygame.time.Clock()
         # 向服务器登记进场：服务器只把 in_hall 玩家放进快照/广播，
@@ -266,7 +313,7 @@ class HallView:
                 if not self.running:
                     break
                 for ev in pygame.event.get():
-                    self.handle_event(ev)
+                    self.handle_event(self._scale_event(ev))
                     if not self.running:
                         break
                 if pump is not None:
@@ -275,7 +322,12 @@ class HallView:
                     except Exception:          # noqa: BLE001
                         import traceback
                         traceback.print_exc()
-                self.draw(self.screen)
+                target = self._buffer if self._buffer is not None else self.screen
+                self.draw(target)
+                if self._buffer is not None:
+                    self.screen.blit(
+                        pygame.transform.smoothscale(self._buffer, self._win_size),
+                        (0, 0))
                 pygame.display.flip()
                 frames += 1
                 if max_frames is not None and frames >= max_frames:
@@ -487,6 +539,7 @@ class HallView:
     def draw(self, surf):
         surf.fill(kb.C(kb.BG))
         self._draw_room(surf)
+        self._draw_outside(surf)          # 在线但未进场：门口灰头像
         # 他人（名字排序保证遮挡顺序稳定）
         for nm in sorted(self.others):
             self._draw_avatar(surf, nm, self.others[nm], me=False)
@@ -541,6 +594,34 @@ class HallView:
             pygame.draw.circle(surf, kb.C(kb.GREEN), (px + 10, py + 2), 11)
             pygame.draw.rect(surf, kb.C(kb.BORDER), (px - 7, py + 6, 14, 16),
                              border_radius=3)
+
+    def _draw_outside(self, surf):
+        """在线但没进大厅的人：门口一列灰色小头像 + 名字/版本。
+
+        用户报「有朋友在线就是看不到」—— 旧版客户端根本没有走动大厅，
+        也不会发 hall_join；服务器把这类人放在 hall_state.outside 里，
+        这里至少让玩家看见「他在，只是没进场」。
+        """
+        if not self.outside:
+            return
+        f = font(11)
+        for i, p in enumerate(self.outside[:4]):
+            nm = str(p.get("name") or "?")[:8]
+            ver = str(p.get("ver") or "")
+            x, y = 70, 420 + i * 62
+            pygame.draw.circle(surf, kb.C(kb.PANEL_ALT), (x, y), 13, 2)
+            ch = plain(nm[:1])
+            cf = font(12, True)
+            surf.blit(cf.render(ch, True, kb.C(kb.DIM)),
+                      (x - cf.size(ch)[0] // 2, y - cf.size(ch)[1] // 2))
+            label = plain(truncate(nm, f, 86))
+            surf.blit(f.render(label, True, kb.C(kb.DIM)), (x - 42, y + 15))
+            if ver:
+                vt = plain("v" + ver)
+                surf.blit(f.render(vt, True, kb.C(kb.DIM)), (x - 42, y + 28))
+        if len(self.outside) > 4:
+            more = plain(f"+{len(self.outside) - 4}")
+            surf.blit(f.render(more, True, kb.C(kb.DIM)), (52, 420 + 4 * 62))
 
     def _draw_avatar(self, surf, name, pos, me=False):
         x, y = int(pos["x"]), int(pos["y"])
@@ -597,6 +678,9 @@ class HallView:
         cnt = plain(i18n.t("hall_online", n=n))
         surf.blit(f.render(cnt, True, kb.C(kb.TEXT)),
                   (self.W - 16 - f.size(cnt)[0], self.WALL_H + 12))
+        if self.outside:
+            tip = plain(i18n.t("hall_outside_hint"))
+            surf.blit(f.render(tip, True, kb.C(kb.DIM)), (16, self.H - 26))
         # 交互提示
         if self.mode == "roam":
             nm = self._nearest()

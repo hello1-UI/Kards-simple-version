@@ -450,10 +450,16 @@ def main():
         check("大厅: 超长聊天被截断", p1 is not None and len(p1.get("chat") or "") <= 120,
               str(p1))
 
-        # 邀请流程
+        # 邀请流程：在线但没进大厅 → 明确 err；完全不在线 → hall_gone
         hb.send({"m": "hall_invite", "to": "大厅客三"})
+        r = hb.wait_any(("hall_gone", "err"), 4)
+        check("大厅: 邀请不在场玩家被拒",
+              r is not None and (r.get("m") == "hall_gone"
+                                 or "还没进入休战大厅" in str(r.get("err"))),
+              str(r))
+        hb.send({"m": "hall_invite", "to": "查无此人"})
         r = hb.wait("hall_gone", 4)
-        check("大厅: 邀请不在场玩家被拒", r is not None, str(r))
+        check("大厅: 邀请离线玩家 = hall_gone", r is not None, str(r))
 
         hb.send({"m": "hall_invite", "to": "大厅客一"})
         r = ha.wait("hall_invite", 4)
