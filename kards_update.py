@@ -40,6 +40,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 OWNER, REPO = "hello1-UI", "Kards-simple-version"
 API_LATEST = f"https://api.github.com/repos/{OWNER}/{REPO}/releases/latest"
@@ -336,33 +337,50 @@ def _rm(path):
         pass
 
 
+def _mirror_urls(url):
+    """这个资产 URL 可用的镜像列表（非 GitHub 托管的 http(s) 资产返回空）。
+
+    镜像只对「GitHub 托管的 http(s) 资产」有意义：
+      · file:// 之类的本地地址套镜像模板只会造出垃圾 URL
+      · 非 GitHub 的地址（比如自建更新源）套 gh-proxy 也没有意义
+    """
+    host = urllib.parse.urlsplit(url).netloc.lower()
+    if not (url.lower().startswith("http")
+            and (host.endswith("github.com")
+                 or host.endswith("githubusercontent.com"))):
+        return []
+    return [m.format(url=url) for m in _ASSET_MIRRORS]
+
+
+def _source_order(url, want_sha=""):
+    """按信任策略排出下载源的尝试顺序。→ [url, ...]
+
+      · 有校验值（want_sha）：**镜像优先** —— 镜像只是传输通道，不是
+        信任通道，哈希对不上就删掉换下一个。官方直连在部分网络下只有
+        几十 KB/s，47 MB 的包走官方要十几分钟，而镜像实测 MB/s 级；
+        哈希兜底之下，先镜像后官方既快又安全。
+      · 没有校验值：官方优先（信任通道），官方失败才降级镜像，并回传
+        verified=False。
+    """
+    mirrors = _mirror_urls(url)
+    if want_sha and mirrors:
+        return mirrors + [url]
+    return [url]
+
+
 def download_ex(asset, dest, progress=None, timeout=TIMEOUT_DL, want_sha="",
                 on_verify=None):
     """下载资产到 dest，按需校验 SHA256。→ (ok, err, meta)
 
     meta = {"verified": bool, "sha256": 实际算出的哈希, "url": 真正成功的地址}
 
-    源的选择取决于**有没有校验值**：
-      · 有 want_sha：官方 → 镜像 都可以试。任何一个源下下来的包，哈希
-        对得上就收，对不上就删掉换下一个 —— 镜像是**传输**通道，不是
-        **信任**通道，这正是"镜像不可信但仍然可用"的正确解法。
-      · 没有 want_sha：先官方直连；官方失败才降级到镜像，并回传
-        verified=False，让界面如实告诉玩家"这一次没能校验"。
-
-    on_verify：下载完成、开始算哈希之前调一次，供界面把状态切到"校验中"
-    （47 MB 的包算哈希要零点几秒，进度条已经 100% 却不动会让人以为卡死）。
+    源顺序见 _source_order()。任何一个源下下来的包，哈希对得上就收，
+    对不上就删掉换下一个。on_verify：下载完成、开始算哈希之前调一次，
+    供界面把状态切到"校验中"（47 MB 的包算哈希要零点几秒，进度条已经
+    100% 却不动会让人以为卡死）。
     """
     url = asset["url"]
-    # 镜像只对「GitHub 托管的 http(s) 资产」有意义：
-    #   · file:// 之类的本地地址套镜像模板只会造出垃圾 URL
-    #   · 非 GitHub 的地址（比如自建更新源）套 gh-proxy 也没有意义
-    # 而且镜像站在部分网络下会让 DNS/连接干等很久，无谓地拖慢失败路径。
-    host = urllib.parse.urlsplit(url).netloc.lower()
-    githubish = (url.lower().startswith("http")
-                 and (host.endswith("github.com")
-                      or host.endswith("githubusercontent.com")))
-    mirrors = [m.format(url=url) for m in _ASSET_MIRRORS] if githubish else []
-    urls = [url] + mirrors if want_sha else [url]
+    urls = _source_order(url, want_sha)
     total = int(asset.get("size") or 0)
     last_err = "未知错误"
     i = 0
@@ -403,8 +421,8 @@ def download_ex(asset, dest, progress=None, timeout=TIMEOUT_DL, want_sha="",
             last_err = f"{type(e).__name__}: {e}"
             _rm(tmp)
             # 没有校验值时才允许在官方源失败后追加镜像（并保持 verified=False）
-            if not want_sha and i == len(urls) - 1 and mirrors:
-                urls.extend(mirrors)
+            if not want_sha and i == len(urls) - 1:
+                urls = urls + _mirror_urls(url)
             if i < len(urls) - 1:
                 time.sleep(0.4)                  # 换源前稍等一下
         i += 1
@@ -418,6 +436,27 @@ def download(asset, dest, progress=None, timeout=TIMEOUT_DL, want_sha=""):
 
 
 # ------------------------------------------------------------------ 解压 / 安装
+
+def _same_content(path, info):
+    """现有文件与 zip 条目内容是否完全一致（大小 + CRC32 都一致才算）。
+
+    任何读不出来的情况（文件被锁/权限/不存在）一律按「不同」处理，
+    宁可重写也不能漏更新。
+    """
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) != info.file_size:
+            return False
+        crc = 0
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(1024 * 1024)
+                if not chunk:
+                    break
+                crc = zlib.crc32(chunk, crc)
+        return (crc & 0xFFFFFFFF) == (info.CRC & 0xFFFFFFFF)
+    except OSError:
+        return False
+
 
 def extract_zip(zip_path, target_dir, strip_root=None, progress=None):
     """解压 zip 到 target_dir。
@@ -465,13 +504,23 @@ def extract_zip(zip_path, target_dir, strip_root=None, progress=None):
                 continue
             plan.append((info, out))
 
-        # 第二步：按计划写盘
+        # 第二步：按计划写盘。
+        # ⚠ **跳过未变化文件**（大小 + CRC32 都一致）—— 自更新是覆盖式解压，
+        #   每个版本只有少数文件真的变了；全量重写几百个文件既慢，又会触发
+        #   杀毒软件逐个扫描新文件（用户报「解压很慢」的主因之一）。
+        #   正在运行的 exe 属于「未变化」时还会被跳过，顺带避开了文件锁。
+        #   CRC32 对内容敏感：大小一样但内容变过也一定会被重写。
         total = len(plan) or 1
-        for i, (info, out) in enumerate(plan):
+        done = 0
+        for info, out in plan:
+            done += 1
+            if _same_content(out, info):
+                _safe_progress(progress, done, total)
+                continue
             os.makedirs(os.path.dirname(out), exist_ok=True)
             with zf.open(info) as src, open(out, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-            _safe_progress(progress, i + 1, total)
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+            _safe_progress(progress, done, total)
 
     # ⚠ 兜底哨兵：包里有文件、我们却一个都没写出来 —— 一定是前缀/路径逻辑出了问题。
     #   宁可报错让更新中止，也绝不能"成功"地装上一个空目录。

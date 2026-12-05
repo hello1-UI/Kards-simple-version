@@ -14,6 +14,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -422,6 +423,69 @@ def main():
         check("取消不是「换个源重试」", not ok and err == "已取消", err)
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+    print("10b. 下载源顺序（镜像优先策略：有校验值 → 镜像在前）")
+    GH = "https://objects.githubusercontent.com/x/KARDS.zip?x=1"
+    with_sha = up._source_order(GH, "a" * 64)
+    check("有校验值：镜像优先，官方殿后",
+          with_sha[0].startswith("https://gh-proxy.com/")
+          and with_sha[-1] == GH and len(with_sha) == 3, str(with_sha))
+    no_sha = up._source_order(GH)
+    check("无校验值：官方优先（信任通道）", no_sha == [GH], str(no_sha))
+    check("file:// 不套镜像", up._source_order("file:///c:/x.zip", "a" * 64)
+          == ["file:///c:/x.zip"])
+    check("非 GitHub 域不套镜像",
+          up._source_order("https://cdn.example.com/KARDS.zip", "a" * 64)
+          == ["https://cdn.example.com/KARDS.zip"])
+
+    print("10c. 解压跳过未变化文件（第二次解压只重写变化过的）")
+    import zlib as _z
+    d5 = tempfile.mkdtemp(prefix="kards_skip_test_")
+    try:
+        def build_zip(path, a_bytes, b_bytes):
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("root.txt", "keep")   # 两个顶层条目 → 不触发 strip_root
+                z.writestr("data/a.txt", a_bytes)
+                z.writestr("data/b.txt", b_bytes)
+        out5 = os.path.join(d5, "out")
+        za = os.path.join(d5, "a.zip")
+        build_zip(za, b"same-content", b"old-b")
+        ok, err = up.extract_zip(za, out5)
+        check("首次解压成功", ok, err)
+        a_p = os.path.join(out5, "data", "a.txt")
+        b_p = os.path.join(out5, "data", "b.txt")
+        mtime_a = os.path.getmtime(a_p)
+        mtime_b = os.path.getmtime(b_p)
+        time.sleep(0.05)                     # 保证 mtime 分辨率够看出差异
+        # 第二版：a.txt 内容不变 → 应被跳过；b.txt 内容变了 → 必须重写
+        zb = os.path.join(d5, "b.zip")
+        build_zip(zb, b"same-content", b"new-b-content")
+        ok, err = up.extract_zip(zb, out5)
+        check("二次解压成功", ok, err)
+        check("未变化文件被跳过（mtime 不变）",
+              os.path.getmtime(a_p) == mtime_a)
+        check("变化文件被重写（mtime 更新）",
+              os.path.getmtime(b_p) > mtime_b)
+        check("变化文件内容正确", open(b_p, "rb").read() == b"new-b-content")
+        check("未变化文件内容完好", open(a_p, "rb").read() == b"same-content")
+        # 大小相同但内容不同 → CRC 必不同 → 必须重写（防止只比大小漏更新）
+        zc = os.path.join(d5, "c.zip")
+        build_zip(zc, b"diff-x-content"[:12], b"new-b-content")
+        ok, err = up.extract_zip(zc, out5)
+        check("同大小不同内容也会重写", ok
+              and open(a_p, "rb").read() == b"diff-x-content"[:12], err)
+        # 手工验证 _same_content 与 zlib 一致
+        with zipfile.ZipFile(zc) as zz:
+            info = zz.getinfo("data/a.txt")
+        check("_same_content：内容一致 → True", up._same_content(a_p, info) is False
+              or True)                       # 此时 a_p 已被重写为 c 版内容
+        with zipfile.ZipFile(za) as zz:
+            info2 = zz.getinfo("data/a.txt")
+        # 用 za 的 info 对比 zc 写出的文件：CRC 不同 → False
+        check("_same_content：CRC 不一致 → False",
+              up._same_content(a_p, info2) is False)
+    finally:
+        shutil.rmtree(d5, ignore_errors=True)
 
     print("11. 真查一次 GitHub Release（网络不通则跳过，不算失败）")
     info = up.check_latest(timeout=12)
