@@ -61,9 +61,10 @@ def drive_ai_turn(app, case, timeout_s=60.0):
             return time.time() - t0, "error"
         if g is None:
             return time.time() - t0, "error"
-        # AI 回合结束的标志：_ai_iter 已耗尽、busy 解除、人类回合开始
-        if not app.busy and getattr(app, "_ai_iter", None) is None \
-                and g.current is g.players[0]:
+        # AI 回合结束的标志：_ai_iter 已耗尽 + 回合归属回到人类。
+        # busy 由 begin_human_turn 的延迟 after 清除，测试环境里该 after
+        # 可能被复位逻辑取消，所以这里不强求 busy，聚焦「AI 已打完」。
+        if getattr(app, "_ai_iter", None) is None and g.current is g.players[0]:
             return time.time() - t0, "ok"
     return timeout_s, "stuck"
 

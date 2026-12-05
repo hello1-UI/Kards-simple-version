@@ -6375,6 +6375,11 @@ class App(tk.Tk):
         self.refresh()          # 固定我方视角，切到敌方回合也不泄露 AI 手牌
         self.after(500, self._ai_phase_then_human)
 
+    # AI 回合看门狗：正常的 AI 回合几十步 × ai_step_ms，最长也就十几秒。
+    # 一旦某一步的回调异常让 after 链静默断裂（打包版无控制台，玩家只看到
+    # 「AI 行动中」永远不动），看门狗会强制交还控制权，避免对局彻底卡死。
+    AI_TURN_WATCHDOG_MS = 20000
+
     def _ai_phase_then_human(self):
         g = self.game
         if g is None:
@@ -6387,7 +6392,39 @@ class App(tk.Tk):
         self.add_log("  [AI 行动中]")
         self.busy = True
         self._ai_iter = g.ai_steps()
+        self._ai_turn_token = getattr(self, "_ai_turn_token", 0) + 1
+        self._ai_turn_started = time.time()
+        self._schedule_ai_watchdog(self._ai_turn_token)
         self.after(max(1, self.ai_step_ms), self._ai_play_next)
+
+    def _schedule_ai_watchdog(self, token):
+        """给本次 AI 回合挂看门狗；token 变了（新回合）就作废旧狗。"""
+        def guard():
+            if getattr(self, "_ai_turn_token", None) != token:
+                return
+            g = self.game
+            if g is None or not self.busy or g.over:
+                return
+            elapsed = time.time() - getattr(self, "_ai_turn_started", time.time())
+            if elapsed * 1000 < self.AI_TURN_WATCHDOG_MS:
+                self.after(2000, guard)          # 还没超时，两秒后再查
+                return
+            # 超时且仍在 AI 回合 → 强制收尾，交还玩家，绝不永久卡死
+            self.add_log("  [AI 行动超时，已自动交还回合]")
+            try:
+                self._ai_iter = None
+                g.end_turn()
+            except Exception:                     # noqa: BLE001
+                pass
+            if g.over or g.players[0].hq <= 0:
+                self.finish()
+                return
+            self.busy = False
+            self.refresh()
+            if self.anim_enabled:
+                self.show_banner("你的回合", GREEN, 800)
+            self.after(600, self.begin_human_turn)
+        self.after(2000, guard)
 
     def _ai_concede(self, step=None):
         """AI 认定没胜算，主动投降 → 直接判我方获胜"""
@@ -6407,26 +6444,46 @@ class App(tk.Tk):
         # 用引擎判定胜者（= 投降方的对手），比写死 players[0] 更稳
         self.finish(winner=g.winner_of() or g.players[0])
 
+    def _ai_guard_failure(self, exc, g):
+        """AI 链任何一步抛异常时的统一兜底：记日志 + 安全结束回合。
+
+        打包版无控制台，回调异常会被 Tk 静默吞掉，画面永远停在「AI 行动中」。
+        这里把原因写进棋盘日志面板（玩家可见）和 logs/log.log（可回查），
+        然后正常交还控制权，绝不让对局卡死。
+        """
+        import traceback as _tb
+        self.add_log(f"  [AI 行动异常，已自动跳过] {type(exc).__name__}: {exc}")
+        try:
+            core.write_game_log("AI 行动异常:\n" + _tb.format_exc())
+        except Exception:
+            pass
+        self._ai_iter = None
+        try:
+            self.cleanup_dead()
+        except Exception:
+            pass
+        try:
+            g.end_turn()
+        except Exception:
+            pass
+        if g.over or g.players[0].hq <= 0:
+            self.finish()
+            return
+        self.busy = False
+        self.refresh()
+        self.after(600, self.begin_human_turn)
+
     def _ai_play_next(self):
         g = self.game
         if g is None:
             return
+        # 每一步都刷新心跳：看门狗据此判断 AI 是否真的停摆
+        self._ai_turn_started = time.time()
         step = None
         try:
-            while True:
-                step = next(self._ai_iter)
-                # AI 认输：直接结算（我方获胜）
-                if step.get("type") == "concede":
-                    self._ai_concede(step)
-                    return
-                # 打出卡牌 → 等 refresh 播放入场动画后再继续
-                if step.get("type") in ("play", "end"):
-                    self.cleanup_dead()
-                    self.refresh()
-                    self.after(max(60, self.ai_step_ms), self._ai_play_next)
-                    return
-                break       # move / attack / hq_attack：走下面的动画分支
+            step = next(self._ai_iter)
         except StopIteration:
+            # 正常结束 AI 回合，交还玩家
             self._ai_iter = None
             self.cleanup_dead()
             g.end_turn()
@@ -6437,28 +6494,46 @@ class App(tk.Tk):
                 self.show_banner("你的回合", GREEN, 800)
             self.after(900, self.begin_human_turn)
             return
-        # move / attack：先播令牌动画（令牌结束后 refresh），再等一拍继续下一步
-        if self.anim_enabled:
-            continue_next = lambda: self.after(
-                max(40, int(self.ai_step_ms * 0.5)), self._ai_play_next)
-            if step.get("type") == "attack":
-                tw = self.unit_widgets.get(id(step.get("target")))
-                if tw is not None and tw.winfo_exists() and self._wcenter(tw) is not None:
-                    self._anim_attack(step["unit"], tw, on_done=self.refresh)
-                    continue_next()
-                    return
-            elif step.get("type") == "hq_attack":
-                if self.hq_widget is not None and self.hq_widget.winfo_exists():
-                    self._anim_attack(step["unit"], self.hq_widget, on_done=self.refresh)
-                    continue_next()
-                    return
-            elif step.get("type") == "move":
-                self._anim_move(step["unit"], on_done=self.refresh)
-                continue_next()
+        except Exception as exc:                  # noqa: BLE001
+            self._ai_guard_failure(exc, g)
+            return
+
+        try:
+            # AI 认输：直接结算（我方获胜）
+            if step.get("type") == "concede":
+                self._ai_concede(step)
                 return
-        else:
-            self.refresh()
-        self.after(max(1, self.ai_step_ms), self._ai_play_next)
+            # 打出卡牌 → 等 refresh 播放入场动画后再继续
+            if step.get("type") in ("play", "end"):
+                self.cleanup_dead()
+                self.refresh()
+                self.after(max(60, self.ai_step_ms), self._ai_play_next)
+                return
+            # move / attack / hq_attack：先播令牌动画，再等一拍继续下一步
+            if self.anim_enabled:
+                continue_next = lambda: self.after(
+                    max(40, int(self.ai_step_ms * 0.5)), self._ai_play_next)
+                if step.get("type") == "attack":
+                    tw = self.unit_widgets.get(id(step.get("target")))
+                    if tw is not None and tw.winfo_exists() and self._wcenter(tw) is not None:
+                        self._anim_attack(step["unit"], tw, on_done=self.refresh)
+                        continue_next()
+                        return
+                elif step.get("type") == "hq_attack":
+                    if self.hq_widget is not None and self.hq_widget.winfo_exists():
+                        self._anim_attack(step["unit"], self.hq_widget, on_done=self.refresh)
+                        continue_next()
+                        return
+                elif step.get("type") == "move":
+                    self._anim_move(step["unit"], on_done=self.refresh)
+                    continue_next()
+                    return
+            else:
+                self.refresh()
+            self.after(max(1, self.ai_step_ms), self._ai_play_next)
+        except Exception as exc:                  # noqa: BLE001
+            # 动画/ref 访问等视图异常同样兜底，不让链断在这里
+            self._ai_guard_failure(exc, g)
 
     # ---------------- 回合与胜负 ----------------
     def begin_human_turn(self):
