@@ -32,7 +32,11 @@ asset = up.pick_asset(info["assets"])
 assert asset, "没挑到可下载的资产"
 print(f"   选中 {asset['name']}  {asset['size']/1048576:.1f} MB")
 
-print("4. 下载（官方直连失败会自动走镜像）")
+print("4. 定校验值（真实更新器同款：有校验值时镜像优先）")
+sha, source = up.resolve_checksum(info["assets"], asset)
+print(f"   校验值来源 = {source or '无'}  {'已取到' if sha else '缺失'}")
+
+print("5. 下载（有校验值走镜像优先，哈希兜底）")
 tmp = tempfile.mkdtemp(prefix="kards_e2e_")
 dest = os.path.join(tmp, asset["name"])
 seen = []
@@ -43,13 +47,16 @@ def progress(done, total):
 
 
 t0 = time.time()
-ok = up.download(asset, dest, progress=progress, timeout=300)
+ok, err, meta = up.download_ex(asset, dest, progress=progress, timeout=300,
+                               want_sha=sha)
 size = os.path.getsize(dest) if os.path.exists(dest) else 0
 print(f"   下载完成 = {ok}  实际 {size/1048576:.1f} MB  ({time.time()-t0:.1f}s)")
 print(f"   进度回调收到 {len(seen)} 次，最终 {seen[-1]*100:.0f}%" if seen else "   无进度回调")
+print(f"   命中源 = {meta.get('url', '')[:70]}")
+print(f"   校验通过 = {meta.get('verified')}  err={err}")
 assert ok and size > 1_000_000, "下载失败或文件过小"
 
-print("5. 解压（应自动剥掉 KARDS/ 前缀）")
+print("6. 解压（应自动剥掉 KARDS/ 前缀）")
 target = os.path.join(tmp, "install")
 up.extract_zip(dest, target, strip_root="KARDS")
 exe = os.path.join(target, "KARDS.exe")
