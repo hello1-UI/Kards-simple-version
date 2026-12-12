@@ -102,7 +102,13 @@ def main():
     # 这里强制切中文，让断言稳定。
     i18n.set_lang("zh")
     import importlib
+    # 本测试自己会显式调 open_update_dialog()；启动时那次 `after(1500)` 的
+    # 静默检查必须关掉——它会在断言等待期间另开/替换更新窗，导致
+    # 「显示失败原因」这类等待偶发超时（实测 4 次里挂 1 次）。
+    if "--no-update-check" not in sys.argv:
+        sys.argv.append("--no-update-check")
     K = importlib.import_module("KARDS")
+    K.App._account_dialog = lambda self, *a, **k: None
 
     app = K.App()
     pump(app, 0.4)
@@ -156,10 +162,16 @@ def main():
         app.open_update_dialog()
         pump(app, 0.3)
         win = find_update_win(app)
-        ok = until(app, lambda: any("SSL 握手失败" in str(t) for t in texts_of(win)),
-                   timeout=6, label="显示失败原因")
-        check("显示失败原因", ok, [t for t in texts_of(win) if "SSL" in str(t)][:2])
-        check("失败时仍可关闭", any("关闭" in str(b.cget("text")) for b in buttons_of(win)))
+        # 动态重新查找：窗口若被替换/重建，固定引用会变成已销毁控件
+        ok = until(app, lambda: any("SSL 握手失败" in str(t)
+                                    for t in texts_of(find_update_win(app) or app)),
+                   timeout=8, label="显示失败原因")
+        check("显示失败原因", ok,
+              [t for t in texts_of(find_update_win(app) or app) if "SSL" in str(t)][:2])
+        wfail = find_update_win(app)
+        check("失败时仍可关闭",
+              wfail is not None
+              and any("关闭" in str(b.cget("text")) for b in buttons_of(wfail)))
         app._close_update_dialog()
         pump(app, 0.2)
 

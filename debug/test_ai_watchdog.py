@@ -110,6 +110,26 @@ def main():
     check("看门狗：日志记录了超时",
           any("行动超时" in s for s in logs), str(logs[-2:]))
 
+    print("\n=== 3. 残留回调不得结束玩家回合 ===")
+    # 场景：AI 认输/对局结束后，after 链上还排着一次 _ai_play_next。
+    # 此时 _ai_iter=None、busy=False、current=玩家。旧代码会 next(None) 抛
+    # TypeError → 兜底无条件 end_turn()，把玩家刚开始的回合吃掉。
+    logs.clear()
+    g3, p1c, p2c = make_game(3)
+    app.game = g3
+    g3.current = p1c
+    app.busy = False
+    app._ai_iter = None
+    hand_before = len(p1c.hand)
+    app._ai_play_next()                       # 残留回调
+    check("残留回调：回合仍属玩家", g3.current is p1c,
+          f"current={g3.current.name}")
+    check("残留回调：busy 未被改动", app.busy is False)
+    check("残留回调：没被记成 AI 异常",
+          not any("AI 行动异常" in s for s in logs), str(logs[-2:]))
+    check("残留回调：玩家手牌未受影响", len(p1c.hand) == hand_before,
+          f"{hand_before} → {len(p1c.hand)}")
+
     print(f"\n{'='*46}")
     print(f"  通过 {len(PASS)} 项，失败 {len(FAIL)} 项")
     if FAIL:

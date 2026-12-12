@@ -54,14 +54,24 @@ def main():
 
     core.setup_error_log()
     i18n.set_lang("zh")                       # 别的测试可能把语言改了
+    # 本测试只验证公网地址那一行的渲染，不需要真实的账号弹窗/更新检查/
+    # 大厅轮询——它们会在 pump() 期间触发，重建大厅 UI（`srv_public_var`
+    # 是 `_build_lobby` 里新建的），把断言用的文案清空。
+    if "--no-update-check" not in sys.argv:
+        sys.argv.append("--no-update-check")
     K = importlib.import_module("KARDS")
+    K.App._account_dialog = lambda self, *a, **k: None
 
     app = K.App()
     pump(app, 0.4)
+    app._cancel_timer("_t_lobby")
+    app._lobby_poll = lambda: None            # 大厅轮询不参与本测试
+    app.open_update_dialog = lambda *a, **k: None
 
     print("0. 进大厅")
     app._build_lobby()
     pump(app, 0.5)
+    app._cancel_timer("_t_lobby")             # _build_lobby 里又排了一次
     check("大厅已建立", app.start_frame.winfo_exists())
     check("公网地址标签存在", getattr(app, "srv_public_lbl", None) is not None)
     check("初始为空（还没开服）",
@@ -80,8 +90,24 @@ def main():
     orig_map = kards_host.map_public_async
     orig_status = kards_host.public_status
     kards_host.map_public_async = fake_map
+
+    def render(state, wait=0.2):
+        """渲染一个状态。
+
+        必须先停掉真实轮询：`_pub_poll` 在 working 时每 250ms 会**自我重排**，
+        测试只在第 2 项前取消过一次，后面几个场景渲染完，残留轮询会在
+        `pump()` 期间把文案刷回 working/真实状态——表现为断言在
+        「双重 NAT / 本机直连 / 正在申请」之间随机漂移。
+        """
+        app._cancel_timer("_t_pub")
+        app._lobby_public_render(state)
+        pump(app, wait)
+
     try:
         print("1. 开服 → 正在申请")
+        # 真实查询会返回 working/失败，轮询一触发就把「正在申请」刷掉
+        kards_host.public_status = lambda: {"state": "working", "ok": False,
+                                            "port": 6000}
         app._lobby_public_start(6000, "192.168.1.7:6000")
         pump(app, 0.1)
         check("调用了后台映射", called.get("port") == 6000, called)
@@ -89,14 +115,10 @@ def main():
               app.srv_public_var.get())
 
         print("2. 映射成功 → 显示公网地址 + 显示复制按钮")
-        # 开服时挂了个 200ms 的轮询定时器；这里手动喂状态，
-        # 得先把它取消，否则真实轮询会把界面刷回「失败」。
-        app._cancel_timer("_t_pub")
         ok_state = {"state": "done", "ok": True, "external_ip": "203.0.113.7",
                     "port": 6000, "local_ip": "192.168.1.7", "gateway": "192.168.1.1",
                     "error": "", "cg_nat": False, "manual": False}
-        app._lobby_public_render(ok_state)
-        pump(app, 0.2)
+        render(ok_state)
         text = app.srv_public_var.get()
         check("文案含公网地址", "203.0.113.7:6000" in text, text)
         check("文案含局域网地址", "192.168.1.7:6000" in text, text)
@@ -117,8 +139,7 @@ def main():
         print("4. CGNAT（运营商内网）→ 说明为什么不行、给出路")
         cg = dict(ok_state, ok=False, cg_nat=True, error="cgnat",
                   external_ip="100.72.5.9")
-        app._lobby_public_render(cg)
-        pump(app, 0.2)
+        render(cg)
         text = app.srv_public_var.get()
         check("明确指出运营商内网", "运营商内网" in text, text)
         check("提到端口号", "6000" in text, text)
@@ -129,8 +150,7 @@ def main():
         print("4b. 双重 NAT（光猫 + 路由器都路由）→ 告诉用户两层都要映射")
         dn = dict(ok_state, ok=False, cg_nat=False, double_nat=True,
                   error="double_nat", external_ip="192.168.1.2")
-        app._lobby_public_render(dn)
-        pump(app, 0.2)
+        render(dn)
         text = app.srv_public_var.get()
         check("指出是双重 NAT", "双重 NAT" in text, text)
         check("给出两级映射口径", "光猫" in text and "6000" in text, text)
@@ -139,16 +159,14 @@ def main():
         print("5. 没找到 UPnP 路由器 → 让用户手动映射")
         nogw = dict(ok_state, ok=False, cg_nat=False, error="no_gateway",
                     external_ip="")
-        app._lobby_public_render(nogw)
-        pump(app, 0.2)
+        render(nogw)
         text = app.srv_public_var.get()
         check("提示没有 UPnP 路由器", "UPnP" in text, text)
         check("给出本机地址方便手动映射", "192.168.1.7" in text, text)
 
         print("6. 其它错误 → 带上错误原因")
         err = dict(ok_state, ok=False, cg_nat=False, error="HTTP 403")
-        app._lobby_public_render(err)
-        pump(app, 0.2)
+        render(err)
         text = app.srv_public_var.get()
         check("文案里带上错误码", "HTTP 403" in text, text)
 
@@ -157,18 +175,18 @@ def main():
                                             "port": 6000}
         app._pub_poll()
         pump(app, 0.1)
+        app._cancel_timer("_t_pub")   # working 会自我重排，别让它污染后续场景
         check("working 状态下不报错", True)
 
         print("8. 本机直接持有公网 IP → 不用映射的说法")
         direct = dict(ok_state, direct=True, direct_ip="203.0.113.7")
-        app._lobby_public_render(direct)
-        pump(app, 0.2)
+        render(direct)
         text = app.srv_public_var.get()
         check("文案说明本机直连公网", "本机" in text and "203.0.113.7:6000" in text, text)
 
         print("9. 标签被销毁后不能崩")
         app.srv_public_var = tk.StringVar(value="")
-        app._lobby_public_render(ok_state)     # 不抛异常即通过
+        render(ok_state, 0)                    # 不抛异常即通过
         check("重复渲染幂等", "203.0.113.7:6000" in app.srv_public_var.get())
     finally:
         kards_host.map_public_async = orig_map

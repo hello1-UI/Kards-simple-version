@@ -6477,6 +6477,12 @@ class App(tk.Tk):
         g = self.game
         if g is None:
             return
+        # 残留 after 回调守卫：AI 认输/对局结束/已交还控制权后，链上可能还
+        # 排着一次 `_ai_play_next`。此时 `_ai_iter` 已被置 None，`next(None)`
+        # 会抛 TypeError 并被兜底当成「AI 某步出错」→ 无条件 end_turn()，
+        # 把玩家刚开始的回合强行结束。这里直接退出，绝不碰回合归属。
+        if g.over or not self.busy or self._ai_iter is None:
+            return
         # 每一步都刷新心跳：看门狗据此判断 AI 是否真的停摆
         self._ai_turn_started = time.time()
         step = None
