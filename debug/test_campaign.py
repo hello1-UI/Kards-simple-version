@@ -268,6 +268,21 @@ if has_tk:
     rb["attacker"].invoke()
     app.update()
 
+    # 全部 12 场：两个按钮都必须显示各自阵营的国家（防「防守错显进攻国」回归）
+    import kards_i18n as I2
+    bad_nat = []
+    for c in C.CAMPAIGNS:
+        app._campaign_pick(c["id"])
+        app.update()
+        btns = app._campaign_role_btns
+        exp_a = I2.t("campaign_role_play", nation=C.nation_of(c["id"], "attacker"))
+        exp_d = I2.t("campaign_role_play", nation=C.nation_of(c["id"], "defender"))
+        if exp_a not in btns["attacker"].cget("text") or exp_d not in btns["defend"].cget("text"):
+            bad_nat.append((c["id"], btns["attacker"].cget("text"), btns["defend"].cget("text")))
+    check("12 场角色按钮国家全对", not bad_nat, str(bad_nat[:2]))
+    app._campaign_pick("poland")
+    app.update()
+
     # 详情中段（三块信息）必须拿到 >= 请求高度，不能被底部按钮区压掉
     detail = app._campaign_detail_area
     mids = detail.grid_slaves(row=1)
