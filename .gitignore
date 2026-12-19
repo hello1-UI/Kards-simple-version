@@ -69,3 +69,6 @@ cloud/kards_relay/*.db*
 
 # 内部文件
 .app.cgc.games.infos.json
+
+# 宣传片渲染工具（本地下载的 ffmpeg，105MB，不入库）
+debug/_tools/
