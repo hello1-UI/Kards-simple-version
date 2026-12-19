@@ -56,6 +56,7 @@ a = Analysis(
         # import kards_server（见 KARDS.py::run_server_entry），
         # 但那是在一个分支里延迟导入的，分析器可能看不到。
         'kards_engine', 'kards_i18n', 'kards_net', 'kards_account',
+        'kards_campaign',  # 战役模式：账号层是函数内延迟导入，显式声明防漏打
         'kards_host', 'kards_update', 'kards_server',
         # 跨局域网联机：kards_upnp 由 kards_host 在**函数内**延迟导入，
         # 显式声明一下更保险（否则离线环境可能漏打，表现为「找不到 UPnP 路由器」）。
