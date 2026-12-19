@@ -588,6 +588,16 @@ def restart_hint():
     return "update_restart_needed"
 
 
+def needs_staged_install():
+    """是否需要「解压到暂存目录 + bat 退出后覆盖」。
+
+    · frozen onedir：exe 含字节码、跨版本内容不同、运行时被锁 → 必须暂存。
+    · 源码运行：.py 不被锁 → 就地覆盖即可。
+    · onefile：不能就地更新（start() 已拦下），这里也返回 False。
+    """
+    return bool(getattr(sys, "frozen", False)) and not has_meipass()
+
+
 # ------------------------------------------------------------------ 后台任务
 
 class UpdateTask:
@@ -609,6 +619,10 @@ class UpdateTask:
         self.local = version_str(local_version)
         self.auto_install = auto_install
         self.target_dir = target_dir or can_self_update()
+        # frozen onedir 下新包先解压到临时暂存目录，退出后由 bat 覆盖到 exe 目录。
+        # 不能直接解压进程序目录：exe 含字节码且运行时被锁，且 can_self_update()
+        # 返回的是 _internal/（会把新 exe 放错位置）。见 write_update_bat 注释。
+        self.staged_dir = None
         self.state = "idle"
         self.progress = 0.0
         self.message = ""
@@ -688,12 +702,25 @@ class UpdateTask:
             if total:
                 self.progress = min(0.99, done / total)
 
-        ok, err = extract_zip(zpath, self.target_dir, progress=on_ex)
+        # frozen onedir：解压到临时 staged，绝不能直接覆盖运行中的 exe。
+        # 源码运行：.py 不被锁，直接覆盖程序目录即可（保持原语义）。
+        frozen = needs_staged_install()
+        extract_to = self.target_dir
+        if frozen:
+            self.staged_dir = os.path.join(tmpdir, "staged")
+            extract_to = self.staged_dir
+        ok, err = extract_zip(zpath, extract_to, progress=on_ex)
         if not ok:
             self.state, self.message = "error", f"解压失败：{err}"
+            self.staged_dir = None
             self._cleanup(tmpdir)
             return
-        self._cleanup(tmpdir)
+        if frozen:
+            # staged 必须留在 tmpdir 里等 bat 覆盖；把 tmpdir 路径记下来，
+            # 但 _cleanup 不能直接删（那会删掉 staged）。改由 bat 删。
+            self._staged_root = tmpdir
+        else:
+            self._cleanup(tmpdir)
         self.progress = 1.0
         self.state = "done"
         self.message = self.info["version"]
@@ -706,14 +733,24 @@ class UpdateTask:
             pass
 
 
-def write_update_bat(pid=None, exe=None, args=None):
+def write_update_bat(pid=None, exe=None, args=None, staged=None):
     """生成一个「等本进程退出 → 覆盖 → 重启」的批处理。
 
     更新**正在运行的 exe** 时，Windows 会锁住 exe 本身，直接覆盖会
     WinError 32。稳妥做法：把替换动作交给一个独立的小 bat，
     它先等我们的 PID 消失，再复制文件并重启。
+
+    ⚠ **staged 不能省**（v1.7.0.4 → v1.7.1.0 用户升级后仍是旧版的根因）：
+      onedir 版把全部 Python 字节码编进 `KARDS.exe`，exe 又跨版本内容不同、
+      运行时被锁。旧代码只生成了「wait + cd + start」，**根本没有覆盖动作**，
+      而且把新 exe 解压进了 `_internal/`（错误位置）。真正要替换的
+      `exe_dir/KARDS.exe` 从未被触碰 → 重启还是旧版。
+      现在正确流程：更新器把新包解压到临时 staged 目录，bat 在本进程退出后
+      用 `xcopy /E /Y` 把 staged 整体覆盖到 exe 目录（含 exe 与 _internal），
+      再删掉 staged 并重启。
+
     ⚠ 文件内容必须是 **GBK 可编码** 的纯 ASCII，否则 cmd.exe 会乱码
-    （见 windows-bat-chinese 经验）。
+    （见 windows-bat-chinese 经验）。路径里即使有中文，用 mbcs 编码写即可。
     """
     import tempfile
     pid = pid or os.getpid()
@@ -731,12 +768,31 @@ def write_update_bat(pid=None, exe=None, args=None):
         "  timeout /t 1 /nobreak >NUL\r\n"
         "  goto wait\r\n"
         ")\r\n"
-        f'cd /d "{exe_dir}"\r\n'
     )
-    launch = f'start "" "{os.path.basename(exe)}"'
-    if args:
-        launch += " " + " ".join(f'"{a}"' for a in args)
-    content = wait + launch + "\r\n"
+
+    # 覆盖段：把 staged 里的新文件整体拷到 exe 目录。
+    # /E 含子目录(空目录也建) /Y 覆盖不提示 /H 含隐藏系统文件 /R 覆盖只读文件。
+    # staged 路径在成功后由 bat 自行删除；失败时保留，便于排查。
+    copy = ""
+    if staged and os.path.isdir(staged):
+        staged_norm = os.path.abspath(staged)
+        copy = (
+            f'xcopy /E /Y /H /R /I "{staged_norm}\\*" "{exe_dir}\\" >NUL\r\n'
+            f'if errorlevel 1 (\r\n'
+            f'  echo UPDATE_COPY_FAILED > "{os.path.join(tempfile.gettempdir(), f"kards_update_{pid}.fail")}"\r\n'
+            f') else (\r\n'
+            f'  rd /s /q "{staged_norm}" >NUL 2>NUL\r\n'
+            f')\r\n'
+        )
+
+    content = (
+        wait
+        + f'cd /d "{exe_dir}"\r\n'
+        + copy
+        + f'start "" "{os.path.basename(exe)}"'
+        + (" " + " ".join(f'"{a}"' for a in args) if args else "")
+        + "\r\n"
+    )
     try:
         with open(bat, "w", encoding="mbcs", errors="replace", newline="") as f:
             f.write(content)

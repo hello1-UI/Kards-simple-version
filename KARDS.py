@@ -3328,7 +3328,8 @@ class App(tk.Tk):
                              daemon=True).start()
 
         def do_restart():
-            self._restart_after_update()
+            # frozen onedir：把暂存的新版本目录交给 bat，退出后覆盖 exe 再重启。
+            self._restart_after_update(staged=getattr(task, "staged_dir", None))
 
         def open_page():
             url = (task.info or {}).get("page")
@@ -3750,18 +3751,23 @@ class App(tk.Tk):
         except tk.TclError:
             stop_poll()
 
-    def _restart_after_update(self):
+    def _restart_after_update(self, staged=None):
         """重启游戏以应用更新。
 
-        打包成 exe 时，更新可能覆盖了正在运行的 exe —— Windows 会锁文件，
-        所以这里用一个小 bat ：「等本进程退出 → 再启动」。源码运行直接重启即可。
+        打包成 exe(onedir) 时，新版 exe 含全部 Python 字节码、且运行时被
+        Windows 锁住，无法就地覆盖。更新器已把新包解压到 `staged` 暂存目录，
+        这里生成一个 bat：「等本进程退出 → xcopy 覆盖 exe 目录 → 删暂存 → 重启」。
+        ⚠ 必须传 staged，否则 bat 只有等待+重启、没有覆盖动作，用户会
+          更新后仍停留在旧版本（v1.7.0.4 → v1.7.1.0 实测踩坑）。
+        源码运行时 .py 未被锁、已就地覆盖，直接重启进程即可。
         """
         if not messagebox.askyesno(i18n.t("update_title"), i18n.t("update_restart_needed")):
             return
         exe = sys.executable
         args = [a for a in sys.argv[1:] if not a.startswith("--debug")]
         if getattr(sys, "frozen", False):
-            bat = net_update.write_update_bat(pid=os.getpid(), exe=exe, args=args)
+            bat = net_update.write_update_bat(pid=os.getpid(), exe=exe,
+                                               args=args, staged=staged)
             if bat:
                 try:
                     os.startfile(bat)            # noqa: S606 — Windows 专用

@@ -246,6 +246,35 @@ def main():
         else:
             skip("bat 生成", "非 Windows")
 
+        # 8b. 关键回归：v1.7.0.4→1.7.1.0 升级后仍是旧版的根因修复。
+        # frozen onedir 的新 exe 解压到 staged，bat 必须在退出后把它覆盖到
+        # exe 目录。旧实现只有 wait+start、没有覆盖动作 → 用户永远停在旧版。
+        if sys.platform == "win32":
+            staged = os.path.join(tmp, "staged_v1710")
+            os.makedirs(os.path.join(staged, "_internal"), exist_ok=True)
+            with open(os.path.join(staged, "KARDS.exe"), "wb") as f:
+                f.write(b"NEW_EXE_V1710")
+            with open(os.path.join(staged, "_internal", "kards_server.py"), "w",
+                      encoding="utf-8") as f:
+                f.write("# new server")
+            bat2 = up.write_update_bat(pid=888888, exe=sys.executable,
+                                       args=[], staged=staged)
+            check("带 staged 时生成了 bat", bool(bat2) and os.path.exists(bat2))
+            if bat2 and os.path.exists(bat2):
+                txt2 = open(bat2, "rb").read().decode("mbcs")
+                check("bat 含 xcopy 覆盖动作（根因修复）", "xcopy" in txt2, txt2[:200])
+                check("bat 覆盖参数含子目录/覆盖只读", "/E" in txt2 and "/Y" in txt2)
+                check("bat 指向暂存目录", os.path.normcase(staged) in os.path.normcase(txt2))
+                check("bat 成功后删除暂存目录", "rd /s /q" in txt2)
+                check("bat 含复制失败哨兵", "UPDATE_COPY_FAILED" in txt2)
+                check("bat 仍在结尾重启", "start" in txt2)
+                os.remove(bat2)
+            check("不带 staged 时无 xcopy（向后兼容）",
+                  "xcopy" not in open(bat, "rb").read().decode("mbcs")
+                  if bat and os.path.exists(bat) else True)
+        else:
+            skip("bat 覆盖动作（staged）", "非 Windows")
+
         print("9. 更新目标目录判定")
         d = up.can_self_update()
         check("能给出一个存在的目录", d and os.path.isdir(d), d)
@@ -315,6 +344,8 @@ def main():
                         lambda: (up.has_meipass(), up.can_self_update()))
         check("源码运行：非 onefile", r[0] is False)
         check("源码运行：能就地更新", r[1] is not None)
+        check("源码运行：就地覆盖（无需 staged）",
+              _with_shape(None, None, __file__, up.needs_staged_install) is False)
         # ② onedir PyInstaller 6：_MEIPASS 指向 exe 旁的 _internal/
         r = _with_shape(True, os.path.join(exe_dir, "_internal"), fake_exe,
                         lambda: (up.has_meipass(), up.can_self_update(),
@@ -326,6 +357,10 @@ def main():
               r[1])
         check("onedir(PyInstaller6)：重启目录 = exe 层",
               r[2] and os.path.samefile(r[2], exe_dir), r[2])
+        # 根因修复：onedir 必须走「暂存 + bat 覆盖」，绝不能直接解压覆盖 exe。
+        r = _with_shape(True, os.path.join(exe_dir, "_internal"), fake_exe,
+                        up.needs_staged_install)
+        check("onedir：需暂存安装（新 exe 由 bat 退出后覆盖）", r is True, r)
         # ③ onedir PyInstaller ≤5 旧布局：_MEIPASS 就是 exe 目录
         r = _with_shape(True, exe_dir, fake_exe, up.has_meipass)
         check("onedir(旧布局)：不是 onefile", r is False)
