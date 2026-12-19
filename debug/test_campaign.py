@@ -218,6 +218,68 @@ if has_tk:
 
     app.show_end_animation = orig_end
     app._campaign_id = None
+
+    # ============================================================ 5. 战役选择界面
+    print("== 5. 战役选择界面（卡片选中/悬停/角色按钮/详情完整）==")
+    app._build_campaign_select()
+    app.update()
+    views = getattr(app, "_campaign_card_views", {})
+    sel = app._campaign_sel
+    check("战役卡片 12 张", len(views) == len(C.CAMPAIGNS) == 12, str(len(views)))
+    check("默认选中第一场", sel["cid"] == C.CAMPAIGNS[0]["id"], str(sel["cid"]))
+    first = views[C.CAMPAIGNS[0]["id"]]
+    check("选中卡金边+金名", first["frame"].cget("highlightbackground") == gui.GOLD
+          and first["name"].cget("fg") == gui.GOLD)
+    check("选中卡主色染底", first["frame"].cget("bg") == gui.CARD_SEL)
+
+    app._campaign_pick("stalingrad")
+    app.update()
+    sg = views["stalingrad"]
+    check("换选后旧卡恢复", first["frame"].cget("highlightbackground") == gui.BORDER
+          and first["frame"].cget("bg") == gui.CARD_BG)
+    check("新选中卡高亮", sg["frame"].cget("highlightbackground") == gui.GOLD
+          and sel["cid"] == "stalingrad")
+
+    # 悬停：未选中卡提亮；选中卡悬停不丢选中态
+    app._campaign_hover_card("poland", True)
+    check("悬停卡提亮", first["frame"].cget("bg") == gui.theme.hover_of(gui.CARD_BG, 0.10)
+          and first["frame"].cget("highlightbackground") == gui.BORDER_HI)
+    app._campaign_hover_card("poland", False)
+    check("移出后恢复", first["frame"].cget("bg") == gui.CARD_BG)
+    app._campaign_hover_card("stalingrad", True)
+    check("选中卡悬停不丢选中态", sg["frame"].cget("highlightbackground") == gui.GOLD)
+    app._campaign_hover_card("stalingrad", False)
+
+    # 详情：角色按钮文案带对应国家（按钮 role 用 defend，数据键是 defender）
+    app._campaign_pick("poland")
+    app.update()
+    rb = app._campaign_role_btns
+    check("角色按钮两个", set(rb) == {"attacker", "defend"})
+    check("进攻方文案=德国", C.nation_of("poland", "attacker") in rb["attacker"].cget("text"))
+    check("防守方文案=苏联",
+          C.nation_of("poland", "defender") in rb["defend"].cget("text")
+          and "苏联" in rb["defend"].cget("text"))
+    check("默认选中进攻", rb["attacker"].cget("bg") == gui.PRIMARY
+          and rb["defend"].cget("bg") == gui.BTN)
+    rb["defend"].invoke()
+    app.update()
+    check("点防守后切换高亮", rb["defend"].cget("bg") == gui.PRIMARY
+          and rb["attacker"].cget("bg") == gui.BTN and sel["role"] == "defend")
+    rb["attacker"].invoke()
+    app.update()
+
+    # 详情中段（三块信息）必须拿到 >= 请求高度，不能被底部按钮区压掉
+    detail = app._campaign_detail_area
+    mids = detail.grid_slaves(row=1)
+    check("详情中段存在", len(mids) == 1)
+    if mids:
+        mid = mids[0]
+        check("详情信息块完整高度",
+              mid.winfo_height() >= mid.winfo_reqheight(),
+              f"h={mid.winfo_height()} req={mid.winfo_reqheight()}")
+
+    app._destroy_alive("start_frame")
+    app.update()
     app.destroy()
 
 # ============================================================ 汇总

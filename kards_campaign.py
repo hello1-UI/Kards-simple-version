@@ -259,7 +259,7 @@ CAMPAIGNS = [
         "name": {"zh": "斯大林格勒战役", "en": "Battle of Stalingrad", "ja": "スターリングラードの戦い"},
         "date": {"zh": "1942.7–1943.2", "en": "Jul 1942–Feb 1943", "ja": "1942.7–1943.2"},
         "sides": {"zh": "德 VS 苏联", "en": "Germany vs USSR", "ja": "ドイツ vs ソ連"},
-        "result": {"zh": "苏军全歼德军主力", "en": "Soviets annihilated the German主力",
+        "result": {"zh": "苏军全歼德军主力", "en": "Soviets annihilated the German main force",
                    "ja": "ソ連軍がドイツ軍主力を全滅"},
         "significance": {"zh": "整个二战最重要转折点", "en": "The decisive turning point of WWII",
                          "ja": "第二次世界大戦最大の転換点"},

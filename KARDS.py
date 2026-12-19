@@ -3963,25 +3963,38 @@ class App(tk.Tk):
         win.role = "campaign_unlock"
         win.title(i18n.t("campaign_lock_title"))
         win.configure(bg=BG)
-        fit_geometry(win, "520x420")
+        fit_geometry(win, "500x420")
         win.resizable(False, False)
         win.transient(self)
         win.grab_set()
+        tk.Frame(win, bg=GOLD, height=4).pack(fill="x")
 
-        tk.Label(win, text=i18n.t("campaign_lock_title"), bg=BG, fg=GOLD,
-                 font=FONT_XL).pack(pady=(22, 12))
-        tk.Label(win, text=i18n.t("campaign_lock_body", cost=cost),
-                 bg=BG, fg=TEXT, font=FONT, wraplength=440,
-                 justify="center").pack(pady=(0, 10))
+        card = tk.Frame(win, bg=PANEL, padx=26, pady=20)
+        card.pack(expand=True, fill="both", padx=16, pady=16)
 
-        # 当前状态：段位 + 钻石
+        tk.Label(card, text=i18n.t("campaign_lock_title"), bg=PANEL, fg=GOLD,
+                 font=(FONT_FAMILY, 18, "bold")).pack(pady=(0, 3))
+        tk.Label(card, text=i18n.t("campaign_lock_body", cost=cost),
+                 bg=PANEL, fg=TEXT, font=FONT, wraplength=390,
+                 justify="center").pack(pady=(0, 14))
+
+        # 当前状态：两个小徽章（段位 / 钻石）
         st = self._rank_state(force=True)
         tier = st.get("tier", "?") if st else "?"
         cur = account.get_currency(self.account)
-        info = "{}: {}   |   {}: {}".format(
-            i18n.t("rank_current"), tier,
-            i18n.t("currency_diamonds", n=cur["diamonds"]), "")
-        tk.Label(win, text=info, bg=BG, fg=DIM, font=FONT_S).pack(pady=(0, 18))
+        chips = tk.Frame(card, bg=PANEL)
+        chips.pack(pady=(0, 16))
+        for title, val, color, pad in (
+                (i18n.t("rank_current"), "{}".format(tier), GOLD, (0, 5)),
+                (i18n.t("campaign_cur_diamonds"),
+                 i18n.t("currency_diamonds", n=cur["diamonds"]), ACCENT_FG, (5, 0))):
+            box = tk.Frame(chips, bg=CARD_BG, highlightthickness=1,
+                           highlightbackground=BORDER)
+            box.pack(side="left", padx=pad)
+            tk.Label(box, text=title, bg=CARD_BG, fg=DIM,
+                     font=(FONT_FAMILY, 9), padx=16).pack(pady=(6, 0))
+            tk.Label(box, text=val, bg=CARD_BG, fg=color,
+                     font=FONT_B, padx=16).pack(pady=(0, 6))
 
         outcome = {"ok": False}
 
@@ -4007,11 +4020,11 @@ class App(tk.Tk):
 
         btn_text = (i18n.t("campaign_unlock_free") if tier_ok
                     else i18n.t("campaign_unlock_pay", cost=cost))
-        tk.Button(win, text=btn_text, bg=PRIMARY, fg=TEXT, font=FONT_B,
+        tk.Button(card, text=btn_text, bg=PRIMARY, fg=PRIMARY_FG, font=FONT_B,
                   bd=0, padx=28, pady=10, cursor="hand2",
-                  activebackground=BTN_HOVER, activeforeground=TEXT,
-                  command=do_unlock).pack(pady=(0, 10))
-        tk.Button(win, text=i18n.t("campaign_back"), bg=BTN, fg=TEXT,
+                  activebackground=PRIMARY_HOVER, activeforeground=PRIMARY_FG,
+                  command=do_unlock).pack(fill="x", padx=20, pady=(0, 8))
+        tk.Button(card, text=i18n.t("campaign_back"), bg=BTN, fg=TEXT,
                   font=FONT_S, bd=0, padx=20, pady=6, cursor="hand2",
                   activebackground=BTN_HOVER, activeforeground=TEXT,
                   command=win.destroy).pack()
@@ -4028,19 +4041,31 @@ class App(tk.Tk):
         return int(st.get("tier", 99)) <= KP.UNLOCK_TIER
 
     def _build_campaign_select(self):
-        """战役列表 + 详情：左 3 列网格，右侧详情面板。"""
+        """战役列表 + 详情：左 3 列自适应网格（填满面板），右列固定详情。"""
         self._destroy_alive("start_frame")
         self.start_frame = tk.Frame(self, bg=BG)
         self.start_frame.pack(expand=True, fill="both")
         tk.Frame(self.start_frame, bg=ACCENT, height=4).pack(fill="x")
-        tk.Button(self.start_frame, text=i18n.t("btn_back") + "  P", bg=BTN,
+
+        unlocked = bool(self.account) and account.is_campaign_unlocked(self.account)
+        total = len(campaign.CAMPAIGNS)
+
+        # 顶栏：返回 + 右侧进度（已开启 n/n 或 未解锁）
+        topbar = tk.Frame(self.start_frame, bg=BG)
+        topbar.pack(fill="x", padx=18, pady=(10, 0))
+        tk.Button(topbar, text=i18n.t("btn_back") + "  P", bg=BTN,
                   fg=TEXT, font=FONT_S, bd=0, padx=14, pady=6, cursor="hand2",
-                  command=self._campaign_back).pack(anchor="w", padx=18, pady=10)
+                  activebackground=BTN_HOVER, activeforeground=TEXT,
+                  command=self._campaign_back).pack(side="left")
         self._back_action = self._campaign_back
+        prog_text = ("{}  {}/{}".format(i18n.t("campaign_unlocked"), total, total)
+                     if unlocked else i18n.t("campaign_locked"))
+        tk.Label(topbar, text=prog_text, bg=BG, fg=GREEN if unlocked else MUTE,
+                 font=FONT_S).pack(side="right", pady=4)
         lang = i18n.get_lang()
 
         head = tk.Frame(self.start_frame, bg=BG)
-        head.pack(fill="x", padx=18)
+        head.pack(fill="x", padx=18, pady=(4, 0))
         tk.Label(head, text=i18n.t("campaign_list_title"), bg=BG, fg=TEXT,
                  font=FONT_XL).pack(anchor="w")
         tk.Label(head, text=i18n.t("campaign_list_sub"), bg=BG, fg=DIM,
@@ -4054,104 +4079,279 @@ class App(tk.Tk):
         body.columnconfigure(0, weight=1)
         body.columnconfigure(1, minsize=380, weight=0)
         body.rowconfigure(0, weight=1)
-        left = tk.Frame(body, bg=PANEL, padx=8, pady=10)
+        left = tk.Frame(body, bg=PANEL, padx=10, pady=10)
         left.grid(row=0, column=0, sticky="nsew")
-        right = tk.Frame(body, bg=PANEL, padx=14, pady=14)
+        right = tk.Frame(body, bg=PANEL)
         right.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
         right.grid_propagate(False)
 
-        unlocked = bool(self.account) and account.is_campaign_unlocked(self.account)
         self._campaign_sel = {"cid": None, "role": "attacker"}
+        self._campaign_card_views = {}
 
-        # 左：3 列网格卡片
+        # 左：3 列 × 4 行网格；行列带权重 + uniform，卡片随窗口伸展填满面板
         grid = tk.Frame(left, bg=PANEL)
-        grid.pack()
+        grid.pack(expand=True, fill="both")
+        for col in range(3):
+            grid.columnconfigure(col, weight=1, uniform="camp_col")
+        for r in range(4):
+            grid.rowconfigure(r, weight=1, uniform="camp_row")
+
         for i, c in enumerate(campaign.CAMPAIGNS):
             r, col = divmod(i, 3)
-            name = campaign.field(c["id"], "name", lang)
-            date = campaign.field(c["id"], "date", lang)
+            cid = c["id"]
+            name = campaign.field(cid, "name", lang)
+            date = campaign.field(cid, "date", lang)
+            nat_a = NATION_COLOR.get(campaign.nation_of(cid, "attacker"), ACCENT)
+            nat_d = NATION_COLOR.get(campaign.nation_of(cid, "defender"), ACCENT)
+
             card = tk.Frame(grid, bg=CARD_BG, bd=0, highlightthickness=2,
                             highlightbackground=BORDER, highlightcolor=GOLD,
-                            width=160, height=92, cursor="hand2")
-            card.grid(row=r, column=col, padx=5, pady=5)
-            card.pack_propagate(False)
-            gate = "" if unlocked else "🔒 "
-            tk.Label(card, text=gate + name, bg=CARD_BG, fg=TEXT,
-                     font=FONT_S, wraplength=148, justify="center").pack(pady=(10, 2))
-            tk.Label(card, text=date, bg=CARD_BG, fg=GOLD,
-                     font=FONT_S).pack()
+                            cursor="hand2")
+            card.grid(row=r, column=col, padx=5, pady=5, sticky="nsew")
+
+            # 顶部双色国别条：左半=进攻方国家色，右半=防守方国家色
+            bar = tk.Frame(card, bg=CARD_BG, height=4)
+            bar.pack(fill="x")
+            bar.pack_propagate(False)
+            bar_a = tk.Frame(bar, bg=nat_a)
+            bar_a.pack(side="left", fill="both", expand=True)
+            bar_d = tk.Frame(bar, bg=nat_d)
+            bar_d.pack(side="left", fill="both", expand=True)
+
+            inner = tk.Frame(card, bg=CARD_BG, padx=10, pady=8)
+            inner.pack(expand=True, fill="both")
+            head_row = tk.Frame(inner, bg=CARD_BG)
+            head_row.pack(fill="x")
+            num = tk.Label(head_row, text="{:02d}".format(i + 1), bg=CARD_BG,
+                           fg=theme.lighten(ACCENT, 0.28),
+                           font=(FONT_FAMILY, 9, "bold"))
+            num.pack(side="left")
             lockstate = (i18n.t("campaign_unlocked") if unlocked
                          else i18n.t("campaign_locked"))
-            tk.Label(card, text=lockstate, bg=CARD_BG,
-                     fg=GREEN if unlocked else MUTE, font=FONT_S).pack()
-            card.bind("<Button-1>",
-                      lambda e, cid=c["id"]: self._campaign_detail(cid, right))
-            bind_hover_tree(card)
+            st = tk.Label(head_row, text=lockstate, bg=CARD_BG,
+                          fg=GREEN if unlocked else MUTE,
+                          font=(FONT_FAMILY, 9))
+            st.pack(side="right")
+            date_lbl = tk.Label(inner, text=date, bg=CARD_BG, fg=GOLD,
+                                font=(FONT_FAMILY, 10))
+            date_lbl.pack(side="bottom")
+            name_lbl = tk.Label(inner, text=name, bg=CARD_BG, fg=TEXT,
+                                font=FONT_B, wraplength=150, justify="center")
+            name_lbl.pack(expand=True)
+
+            self._campaign_card_views[cid] = {
+                "frame": card, "name": name_lbl,
+                "bgs": [inner, head_row, num, st, date_lbl, name_lbl],
+            }
+            targets = (card, bar, bar_a, bar_d, inner, head_row,
+                       num, st, date_lbl, name_lbl)
+            for w in targets:
+                w.bind("<Button-1>", lambda e, cid=cid: self._campaign_pick(cid))
+                w.bind("<Enter>", lambda e, cid=cid: self._campaign_hover_card(cid, True))
+                w.bind("<Leave>", lambda e, cid=cid: self._campaign_hover_card(cid, False))
 
         self._campaign_detail_area = right
         # 默认选中第一场
-        self._campaign_detail(campaign.CAMPAIGNS[0]["id"], right)
+        self._campaign_pick(campaign.CAMPAIGNS[0]["id"])
         self._mark_screen()
 
+    def _campaign_style_card(self, cid, state="normal"):
+        """战役卡片三态着色：normal / hover / selected（选中态恒高于悬停）。"""
+        ent = getattr(self, "_campaign_card_views", {}).get(cid)
+        if not ent:
+            return
+        try:
+            if not ent["frame"].winfo_exists():
+                return
+            sel = (cid == (getattr(self, "_campaign_sel", None) or {}).get("cid"))
+            if sel:
+                bg = theme.hover_of(CARD_SEL, 0.05) if state == "hover" else CARD_SEL
+                fg_name, border = GOLD, GOLD
+            elif state == "hover":
+                bg = theme.hover_of(CARD_BG, 0.10)
+                fg_name, border = TEXT, BORDER_HI
+            else:
+                bg = CARD_BG
+                fg_name, border = TEXT, BORDER
+            ent["frame"].configure(bg=bg, highlightbackground=border)
+            for w in ent["bgs"]:
+                w.configure(bg=bg)
+            ent["name"].configure(bg=bg, fg=fg_name)
+        except tk.TclError:
+            pass
+
+    def _campaign_hover_card(self, cid, on):
+        self._campaign_style_card(cid, "hover" if on else "normal")
+
+    def _campaign_pick(self, cid, *_):
+        """选中战役：刷新旧卡/新卡高亮 + 重建右侧详情。"""
+        sel = getattr(self, "_campaign_sel", None)
+        if sel is None:
+            return
+        prev = sel.get("cid")
+        sel["cid"] = cid
+        if prev and prev != cid:
+            self._campaign_style_card(prev, "normal")
+        self._campaign_style_card(cid, "selected")
+        parent = getattr(self, "_campaign_detail_area", None)
+        if parent is not None and parent.winfo_exists():
+            self._campaign_detail(cid, parent)
+
     def _campaign_detail(self, cid, parent):
-        """右侧详情：五字段 + 进攻/防守选择 + 开始按钮。"""
+        """右侧详情：标题区 + 信息块 + 底部固定（阵营选择 + 开始按钮）。
+
+        小屏（面板高度 < 575px）自动切紧凑排版：收窄内边距、缩小标题、隐藏底部
+        提示行 —— 1024×680 下三个信息块必须完整露出，不能被底部按钮区压掉。
+        """
         self._campaign_sel["cid"] = cid
         for w in parent.winfo_children():
             w.destroy()
+        parent._camp_mode = None
         lang = i18n.get_lang()
         unlocked = bool(self.account) and account.is_campaign_unlocked(self.account)
+        idx = next((i for i, c in enumerate(campaign.CAMPAIGNS)
+                    if c["id"] == cid), 0)
+        total = len(campaign.CAMPAIGNS)
 
-        tk.Label(parent, text=campaign.field(cid, "name", lang), bg=PANEL,
-                 fg=GOLD, font=FONT_B, wraplength=348,
-                 justify="center").pack(pady=(0, 12))
+        parent.columnconfigure(0, weight=1)
+        parent.rowconfigure(1, weight=1)
 
-        rows = [
-            ("campaign_field_date", "date"),
-            ("campaign_field_sides", "sides"),
-            ("campaign_field_result", "result"),
-            ("campaign_field_sign", "significance"),
-        ]
-        for label_key, field in rows:
-            line = tk.Frame(parent, bg=PANEL)
-            line.pack(fill="x", pady=3)
-            tk.Label(line, text=i18n.t(label_key) + "：", bg=PANEL, fg=DIM,
-                     font=FONT_S, width=8, anchor="w").pack(side="left")
-            tk.Label(line, text=campaign.field(cid, field, lang), bg=PANEL,
-                     fg=TEXT, font=FONT_S, wraplength=250,
-                     justify="left").pack(side="left", fill="x")
+        # ---- 标题区（浅一档底色 + 金色顶线 + 日期胶囊）
+        hd = tk.Frame(parent, bg=PANEL_ALT)
+        hd.grid(row=0, column=0, sticky="ew")
+        tk.Frame(hd, bg=GOLD, height=3).pack(fill="x")
+        hd_in = tk.Frame(hd, bg=PANEL_ALT, padx=16, pady=8)
+        hd_in.pack(fill="x")
+        tk.Label(hd_in, text=i18n.t("campaign_meta", i="{:02d}".format(idx + 1),
+                                    n="{:02d}".format(total)),
+                 bg=PANEL_ALT, fg=theme.lighten(ACCENT, 0.30),
+                 font=(FONT_FAMILY, 9, "bold")).pack(anchor="w")
+        title_lbl = tk.Label(hd_in, text=campaign.field(cid, "name", lang),
+                             bg=PANEL_ALT, fg=GOLD,
+                             font=(FONT_FAMILY, 18, "bold"), wraplength=330,
+                             justify="left")
+        title_lbl.pack(anchor="w", pady=(1, 6))
+        date_lbl = tk.Label(hd_in, text=campaign.field(cid, "date", lang),
+                            bg=theme.mix(PANEL_ALT, GOLD, 0.20), fg=GOLD,
+                            font=FONT_S, padx=10, pady=2)
+        date_lbl.pack(anchor="w")
 
-        tk.Label(parent, text=i18n.t("campaign_role_tip"), bg=PANEL, fg=DIM,
-                 font=FONT_S).pack(pady=(16, 6))
-        roles = tk.Frame(parent, bg=PANEL)
-        roles.pack()
+        # ---- 中段：三个信息块（左色条 + 小标题 + 正文）
+        mid = tk.Frame(parent, bg=PANEL, padx=16, pady=10)
+        mid.grid(row=1, column=0, sticky="nsew")
+        blocks = []
+
+        def block(title_key, field, accent, value_font):
+            box = tk.Frame(mid, bg=CARD_BG)
+            box.pack(fill="x", pady=(0, 6))
+            tk.Frame(box, bg=accent, width=3).pack(side="left", fill="y")
+            inn = tk.Frame(box, bg=CARD_BG, padx=12, pady=6)
+            inn.pack(side="left", fill="x", expand=True)
+            tk.Label(inn, text=i18n.t(title_key), bg=CARD_BG, fg=DIM,
+                     font=(FONT_FAMILY, 9)).pack(anchor="w")
+            tk.Label(inn, text=campaign.field(cid, field, lang), bg=CARD_BG,
+                     fg=TEXT, font=value_font, wraplength=300,
+                     justify="left").pack(anchor="w")
+            blocks.append((box, inn))
+
+        block("campaign_field_sides", "sides", ACCENT, FONT_B)
+        block("campaign_field_result", "result", GOLD, (FONT_FAMILY, 11))
+        block("campaign_field_sign", "significance", GREEN, (FONT_FAMILY, 11))
+
+        # ---- 底部：阵营选择 + 开始按钮 + 固定卡组提示
+        foot = tk.Frame(parent, bg=PANEL, padx=16, pady=8)
+        foot.grid(row=2, column=0, sticky="ew")
+        sep = tk.Frame(foot, bg=BORDER, height=1)
+        sep.pack(fill="x", pady=(0, 8))
+        tip = tk.Label(foot, text=i18n.t("campaign_role_tip"), bg=PANEL,
+                       fg=DIM, font=FONT_S)
+        tip.pack(anchor="w", pady=(0, 4))
+        roles = tk.Frame(foot, bg=PANEL)
+        roles.pack(fill="x")
+        roles.columnconfigure(0, weight=1, uniform="camp_role")
+        roles.columnconfigure(1, weight=1, uniform="camp_role")
         self._campaign_role_btns = {}
-        for role, key in (("attacker", "campaign_role_attack"),
-                          ("defend", "campaign_role_defend")):
-            b = tk.Button(roles, text=i18n.t(key), bg=BTN, fg=TEXT,
-                          font=FONT_B, bd=2,
-                          overrelief="ridge", padx=18, pady=8, cursor="hand2",
-                          activebackground=BTN_HOVER, activeforeground=TEXT,
+        for col, (role, key) in enumerate((("attacker", "campaign_role_attack"),
+                                           ("defend", "campaign_role_defend"))):
+            # 注意：按钮 role 用 "defend"，而战役数据里的键是 "defender"
+            nation = campaign.nation_of(
+                cid, "attacker" if role == "attacker" else "defender")
+            b = tk.Button(roles,
+                          text=i18n.t(key) + "\n" +
+                          i18n.t("campaign_role_play", nation=nation),
+                          bg=BTN, fg=TEXT, font=FONT_B, bd=0, relief="flat",
+                          highlightthickness=2, highlightbackground=BORDER,
+                          highlightcolor=GOLD, padx=6, pady=5, cursor="hand2",
+                          justify="center", activebackground=BTN_HOVER,
+                          activeforeground=TEXT,
                           command=lambda rr=role: self._campaign_pick_role(rr))
-            b.pack(side="left", padx=8)
+            b.grid(row=0, column=col, sticky="ew",
+                   padx=(0, 4) if col == 0 else (4, 0))
             self._campaign_role_btns[role] = b
         self._campaign_pick_role(self._campaign_sel["role"])
 
-        tk.Button(parent, text=i18n.t("campaign_start"),
-                  bg=PRIMARY if unlocked else BTN, fg=TEXT, font=FONT_B,
-                  bd=0, padx=28, pady=10, cursor="hand2",
-                  activebackground=BTN_HOVER, activeforeground=TEXT,
-                  command=self._campaign_start).pack(pady=(18, 4))
+        start_btn = tk.Button(foot, text=i18n.t("campaign_start"),
+                              bg=PRIMARY if unlocked else BTN, fg=TEXT,
+                              font=FONT_B, bd=0, padx=28, pady=9,
+                              cursor="hand2",
+                              activebackground=(PRIMARY_HOVER if unlocked
+                                                else BTN_HOVER),
+                              activeforeground=TEXT,
+                              command=self._campaign_start)
+        start_btn.pack(fill="x", pady=(8, 4))
+        hint = tk.Label(foot, text=i18n.t("campaign_fixed_deck_hint"),
+                        bg=PANEL, fg=MUTE, font=FONT_S)
+        hint.pack()
+
+        def apply_compact(*_e):
+            """面板矮于 575px 时切紧凑排版；高度足够则恢复舒展排版。"""
+            try:
+                if not parent.winfo_exists():
+                    return
+                h = parent.winfo_height()
+                compact = 1 < h < 575
+                if getattr(parent, "_camp_mode", None) == compact:
+                    return
+                parent._camp_mode = compact
+                title_lbl.configure(
+                    font=(FONT_FAMILY, 15 if compact else 18, "bold"))
+                hd_in.configure(pady=5 if compact else 8)
+                mid.configure(pady=4 if compact else 10)
+                for box, inn in blocks:
+                    box.pack_configure(pady=(0, 4 if compact else 6))
+                    inn.configure(pady=4 if compact else 6)
+                foot.configure(pady=4 if compact else 8)
+                sep.pack_configure(pady=(0, 5 if compact else 8))
+                tip.pack_configure(pady=(0, 3 if compact else 4))
+                for b in self._campaign_role_btns.values():
+                    b.configure(pady=3 if compact else 5)
+                start_btn.configure(pady=7 if compact else 9)
+                start_btn.pack_configure(pady=((6, 2) if compact else (8, 4)))
+                if compact:
+                    hint.pack_forget()
+                else:
+                    hint.pack()
+            except tk.TclError:
+                pass
+
+        parent.bind("<Configure>", apply_compact)
+        apply_compact()
 
     def _campaign_pick_role(self, role):
         self._campaign_sel["role"] = role
         for k, b in getattr(self, "_campaign_role_btns", {}).items():
-            if not b.winfo_exists():
+            try:
+                if not b.winfo_exists():
+                    continue
+                sel = (k == role)
+                b.configure(highlightbackground=GOLD if sel else BORDER,
+                            highlightcolor=GOLD,
+                            bg=PRIMARY if sel else BTN,
+                            activebackground=PRIMARY_HOVER if sel else BTN_HOVER,
+                            fg=PRIMARY_FG if sel else TEXT,
+                            activeforeground=PRIMARY_FG if sel else TEXT)
+            except tk.TclError:
                 continue
-            sel = (k == role)
-            b.configure(highlightbackground=GOLD if sel else BORDER,
-                        highlightcolor=GOLD,
-                        bg=PRIMARY if sel else BTN,
-                        bd=2 if sel else 1)
 
     def _campaign_back(self):
         self._destroy_alive("start_frame")
