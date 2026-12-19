@@ -741,6 +741,11 @@ def _purge_local(name):
         _quests.purge(name)
     except Exception:                        # noqa: BLE001
         pass
+    # 战役解锁状态（按 wallet 键归户）
+    try:
+        _purge_campaign(name)
+    except Exception:                        # noqa: BLE001
+        pass
 
     # 自组卡组目录（只删这个账号那一个，路径由 deck_dir 生成）
     d = deck_dir(name)
@@ -1008,3 +1013,134 @@ def currency_reward(result, name=None):
     r = CURRENCY_REWARDS.get(result) or {"gold": 0, "diamonds": 0}
     currency_add(gold=r["gold"], diamonds=r["diamonds"], name=name)
     return dict(r)
+
+
+# ---------------------------------------------------------------- 战役解锁
+# 状态存独立 `campaign.json`，按 wallet_key 归户（游客=guest、正式账号按
+# 后端:名字），与货币/商店/任务同一套隔离口径。一经开启永不再关闭：
+# 赛季重置、掉段都不会把 unlocked 置回 False。
+#
+# 规则（用户指定）：
+#   · 达到 15 段 → 免费永久开启；
+#   · 未到 15 段 → 花 38 钻立即开启，日后达到 15 段自动退还 38 钻（一次性）；
+#   · 每个账号一经开启，永不再关闭。
+
+_CAMPAIGN_FILE = os.path.join(DATA_DIR, "campaign.json")
+
+
+def _load_campaign():
+    try:
+        with open(_CAMPAIGN_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_campaign(d):
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(_CAMPAIGN_FILE, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+
+
+def _campaign_blank():
+    return {"unlocked": False, "paid": 0, "refunded": False}
+
+
+def campaign_state(name=None):
+    """返回该账号的战役状态：{"unlocked":bool, "paid":int, "refunded":bool}。"""
+    d = _load_campaign()
+    k = _currency_key(name)
+    st = _campaign_blank()
+    st.update(d.get(k) or {})
+    return {"unlocked": bool(st["unlocked"]),
+            "paid": int(st["paid"]), "refunded": bool(st["refunded"])}
+
+
+def _campaign_write(name, st):
+    d = _load_campaign()
+    d[_currency_key(name)] = st
+    _save_campaign(d)
+
+
+def _campaign_rank_ok(name=None):
+    """是否达到免费开启门槛（15 段）。段位是服务器权威，失败回退本地。"""
+    import kards_campaign as campaign
+    st = get_rank(name)
+    if not st:
+        return False
+    return int(st.get("tier", 99)) <= campaign.UNLOCK_TIER
+
+
+def is_campaign_unlocked(name=None):
+    """该账号是否已永久开启战役（一经开启恒为 True）。"""
+    return campaign_state(name)["unlocked"]
+
+
+def campaign_unlock(name=None):
+    """开启战役。返回 (ok, err_key, refunded_now)。
+
+    err_key: "" 成功 / "already" 已开启 / "guest" 游客需登录 /
+             "no_diamonds" 钻石不足 / "backend" 账号状态异常。
+    refunded_now: 本次是否因达到 15 段而即时退还了 38 钻。
+    """
+    import kards_campaign as campaign
+    name = name or current()
+    # 游客不允许开启：段位/账号此刻都不稳定，退出即弃，规则针对「账号」。
+    if not name or name == GUEST:
+        return False, "guest", False
+    st = campaign_state(name)
+    if st["unlocked"]:
+        return False, "already", False
+
+    refunded_now = False
+    if _campaign_rank_ok(name):
+        # 段位达标：免费开启，不涉及付费
+        st["unlocked"] = True
+        st["paid"] = 0
+        st["refunded"] = True
+    else:
+        cur = get_currency(name)
+        if cur["diamonds"] < campaign.UNLOCK_DIAMONDS:
+            return False, "no_diamonds", False
+        currency_add(diamonds=-campaign.UNLOCK_DIAMONDS, name=name)
+        st["unlocked"] = True
+        st["paid"] = campaign.UNLOCK_DIAMONDS
+        st["refunded"] = False
+    _campaign_write(name, st)
+    # 付钱开启后可能正好刚够 15 段（判定与扣费间有极小概率跨段），再补退一次
+    if st["paid"] and not st["refunded"] and _campaign_rank_ok(name):
+        refunded_now = campaign_refund_if_eligible(name) > 0
+    return True, "", refunded_now
+
+
+def campaign_refund_if_eligible(name=None):
+    """达到 15 段后一次性退还 38 钻。返回实际退还的钻石数（0=未退）。"""
+    import kards_campaign as campaign
+    name = name or current()
+    if not name or name == GUEST:
+        return 0
+    st = campaign_state(name)
+    if not st["unlocked"] or st["paid"] <= 0 or st["refunded"]:
+        return 0
+    if not _campaign_rank_ok(name):
+        return 0
+    amount = int(st["paid"])
+    currency_add(diamonds=amount, name=name)
+    st["refunded"] = True
+    _campaign_write(name, st)
+    return amount
+
+
+def _purge_campaign(name):
+    """删除账号时清掉其所有 campaign 归户键（本地 + 服务器两份）。"""
+    d = _load_campaign()
+    hit = False
+    for k in wallet_keys(name):
+        if k in d:
+            d.pop(k, None)
+            hit = True
+    if hit:
+        _save_campaign(d)

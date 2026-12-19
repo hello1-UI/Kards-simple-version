@@ -22,7 +22,8 @@ import time
 import pygame
 
 import kards_board as kb
-from kards_board import font, wrap_text, truncate, rr, plain
+from kards_board import (font, wrap_text, truncate, rr, plain,
+                         vgrad, top_gloss, soft_shadow, _mixc)
 
 import kards_i18n as i18n
 
@@ -557,8 +558,15 @@ class HallView:
             self._draw_banner(surf)
 
     def _draw_room(self, surf):
-        wall = kb.C(kb.PANEL)
-        pygame.draw.rect(surf, wall, (0, 0, self.W, self.WALL_H))
+        # 墙面：上浅下深渐变 + 顶部柔光，比整块纯色更有空间感
+        vgrad(surf, (0, 0, self.W, self.WALL_H),
+              _mixc(kb.PANEL, "#ffffff", 0.06),
+              _mixc(kb.PANEL, "#000000", 0.09), radius=0)
+        top_gloss(surf, (0, 0, self.W, self.WALL_H), "#ffffff",
+                  radius=0, strength=0.07, height=8)
+        # 墙脚线：双色描边，地面与墙面分界更清晰
+        pygame.draw.line(surf, kb.C(_mixc(kb.ACCENT, kb.BG, 0.45)),
+                         (0, self.WALL_H - 2), (self.W, self.WALL_H - 2), 1)
         pygame.draw.line(surf, kb.C(kb.BORDER), (0, self.WALL_H),
                          (self.W, self.WALL_H), 2)
         # 横幅标题
@@ -575,16 +583,32 @@ class HallView:
             pygame.draw.polygon(surf, kb.C(col),
                                 [(bx, 64), (bx + 34, 64), (bx + 17, 92)])
             pygame.draw.line(surf, kb.C(kb.BORDER), (bx, 62), (bx, 64))
-        # 地毯
-        rug = kb.C(kb.PANEL_ALT)
-        rr(surf, (self.W // 2 - 340, 360, 680, 330), rug, radius=24)
-        pygame.draw.rect(surf, kb.C(kb.BORDER),
-                         (self.W // 2 - 340, 360, 680, 330), width=2,
-                         border_radius=24)
-        # 木桌
+        # 地毯：柔和投影 + 渐变 + 内高光边框
+        rug_r = (self.W // 2 - 340, 360, 680, 330)
+        soft_shadow(surf, rug_r, radius=24, offset=4, alpha=30)
+        vgrad(surf, rug_r, _mixc(kb.PANEL_ALT, "#ffffff", 0.05),
+              _mixc(kb.PANEL_ALT, "#000000", 0.07), radius=24,
+              border_color=kb.C(_mixc(kb.ACCENT, kb.BORDER, 0.6)))
+        # 地毯内圈装饰线
+        inner = pygame.Rect(rug_r).inflate(-22, -22)
+        pygame.draw.rect(surf, kb.C(_mixc(kb.BORDER, "#ffffff", 0.06)),
+                         inner, width=1, border_radius=18)
+        # 木桌：渐变桌面 + 高光边 + 投影
         for tx, ty, tw, th in self.TABLES:
-            pygame.draw.ellipse(surf, kb.C(kb.CARD_BG), (tx - tw // 2,
-                                                         ty - th // 2, tw, th))
+            tr = (tx - tw // 2, ty - th // 2, tw, th)
+            soft_shadow(surf, tr, radius=th // 2, offset=3, alpha=34)
+            desk = pygame.Surface((tw, th), pygame.SRCALPHA)
+            top_c = kb.C(_mixc(kb.CARD_BG, "#ffffff", 0.12))
+            bot_c = kb.C(_mixc(kb.CARD_BG, "#000000", 0.14))
+            for yy in range(th):
+                k = yy / max(1, th - 1)
+                col = tuple(int(top_c[i] + (bot_c[i] - top_c[i]) * k)
+                            for i in range(3))
+                pygame.draw.line(desk, (*col, 255), (0, yy), (tw, yy))
+            mask = pygame.Surface((tw, th), pygame.SRCALPHA)
+            pygame.draw.ellipse(mask, (255, 255, 255, 255), (0, 0, tw, th))
+            desk.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            surf.blit(desk, (tx - tw // 2, ty - th // 2))
             pygame.draw.ellipse(surf, kb.C(kb.BORDER),
                                 (tx - tw // 2, ty - th // 2, tw, th), 2)
         # 绿植
@@ -629,11 +653,29 @@ class HallView:
         # 熟脸绿圈
         if is_familiar(name):
             pygame.draw.circle(surf, kb.C(kb.SUCCESS), (x, y), r + 5, 4)
-        # 身体
-        body = kb.C(kb.PRIMARY) if me else kb.C(kb.ACCENT)
-        pygame.draw.circle(surf, body, (x, y), r)
+        # 身体：投影 + 球面渐变 + 描边，像一枚棋子
+        soft_shadow(surf, (x - r, y - r, r * 2, r * 2), radius=r, offset=3,
+                    alpha=40)
+        body_hex = kb.PRIMARY if me else kb.ACCENT
+        ball = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+        top_c = kb.C(_mixc(body_hex, "#ffffff", 0.26))
+        bot_c = kb.C(_mixc(body_hex, "#000000", 0.24))
+        for yy in range(r * 2):
+            k = yy / max(1, r * 2 - 1)
+            col = tuple(int(top_c[i] + (bot_c[i] - top_c[i]) * k)
+                        for i in range(3))
+            pygame.draw.line(ball, (*col, 255), (0, yy), (r * 2, yy))
+        mask = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
+        pygame.draw.circle(mask, (255, 255, 255, 255), (r, r), r)
+        ball.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        surf.blit(ball, (x - r, y - r))
         pygame.draw.circle(surf, kb.C(kb.TEXT) if me else kb.C(kb.BORDER),
                            (x, y), r, 2)
+        # 球体左上柔光点
+        pygame.draw.circle(surf,
+                           kb.C(_mixc(body_hex, "#ffffff", 0.55)),
+                           (x - int(r * 0.35), y - int(r * 0.35)),
+                           max(2, r // 5))
         # 名字首字
         ch = plain((name or "?")[:1])
         f = font(18, True)
@@ -657,8 +699,10 @@ class HallView:
         rect = pygame.Rect(int(x - w // 2), int(y - h), w, h)
         rect.clamp_ip(pygame.Rect(4, self.WALL_H + 4, self.W - 8,
                                   self.H - self.WALL_H - 8))
-        rr(surf, rect, kb.C(kb.CARD_BG), radius=8,
-           border_color=kb.C(kb.BORDER))
+        soft_shadow(surf, rect, radius=8, offset=3, alpha=38)
+        vgrad(surf, rect, _mixc(kb.CARD_BG, "#ffffff", 0.09),
+              _mixc(kb.CARD_BG, "#000000", 0.09), radius=8,
+              border_color=kb.C(_mixc(kb.ACCENT, kb.BORDER, 0.5)))
         for i, ln in enumerate(lines):
             surf.blit(f.render(ln, True, kb.C(kb.TEXT)),
                       (rect.x + 9, rect.y + 6 + i * 19))
@@ -715,8 +759,10 @@ class HallView:
         rect = pygame.Rect(x - w // 2, y - h, w, h)
         rect.clamp_ip(pygame.Rect(6, self.WALL_H + 6, self.W - 12,
                                   self.H - self.WALL_H - 12))
-        rr(surf, rect, kb.C(kb.PANEL), radius=10,
-           border_color=kb.C(kb.BORDER))
+        soft_shadow(surf, rect, radius=10, offset=4, alpha=48)
+        vgrad(surf, rect, _mixc(kb.PANEL, "#ffffff", 0.08),
+              _mixc(kb.PANEL, "#000000", 0.08), radius=10,
+              border_color=kb.C(kb.BORDER))
         surf.blit(f.render(title, True, kb.C(kb.GOLD)),
                   (rect.x + 20, rect.y + 8))
         self._menu_rects = []
@@ -726,7 +772,9 @@ class HallView:
             sel = i == self.menu["sel"]
             hovered = ir.collidepoint(self.mouse)
             if sel or hovered:
-                rr(surf, ir, kb.C(kb.PANEL_ALT), radius=6)
+                vgrad(surf, ir, _mixc(kb.PANEL_ALT, "#ffffff", 0.12),
+                      _mixc(kb.PANEL_ALT, "#000000", 0.05), radius=6,
+                      border_color=kb.C(_mixc(kb.ACCENT, kb.BORDER, 0.5)))
             col = kb.C(kb.TEXT) if (sel or hovered) else kb.C(kb.DIM)
             surf.blit(f.render(plain(it), True, col), (ir.x + 12, ir.y + 4))
             rects.append((ir, i))
@@ -742,8 +790,11 @@ class HallView:
                             name=(self.invite or {}).get("from") or "?"))
         w = max(f.size(text)[0] + 60, 420)
         rect = pygame.Rect(self.W // 2 - w // 2, self.H // 2 - 90, w, 180)
-        rr(surf, rect, kb.C(kb.PANEL), radius=14,
-           border_color=kb.C(kb.GOLD))
+        soft_shadow(surf, rect, radius=14, offset=6, alpha=60)
+        vgrad(surf, rect, _mixc(kb.PANEL, "#ffffff", 0.10),
+              _mixc(kb.PANEL, "#000000", 0.09), radius=14,
+              border_color=kb.C(kb.GOLD), border_w=2)
+        top_gloss(surf, rect, kb.GOLD, radius=14, strength=0.10, height=5)
         surf.blit(f.render(text, True, kb.C(kb.TEXT)),
                   (self.W // 2 - f.size(text)[0] // 2, rect.y + 30))
         ok, no = i18n.t("hall_accept"), i18n.t("hall_decline")
@@ -752,8 +803,11 @@ class HallView:
         for i, (label, act) in enumerate(((ok, "ok"), (no, "no"))):
             br = pygame.Rect(rect.x + 20 + i * (bw + 20), rect.y + 100,
                              bw, 44)
-            col = kb.C(kb.SUCCESS) if act == "ok" else kb.C(kb.DANGER)
-            rr(surf, br, col, radius=8)
+            col = kb.SUCCESS if act == "ok" else kb.DANGER
+            vgrad(surf, br, _mixc(col, "#ffffff", 0.16),
+                  _mixc(col, "#000000", 0.12), radius=8,
+                  border_color=kb.C(_mixc(col, "#ffffff", 0.22)))
+            top_gloss(surf, br, "#ffffff", radius=8, strength=0.16, height=5)
             bf = font(17, True)
             surf.blit(bf.render(plain(label), True, kb.C(kb.TEXT)),
                       (br.centerx - bf.size(plain(label))[0] // 2,
@@ -769,8 +823,10 @@ class HallView:
         shown = "> " + self.chat_text + ("_" if (self.t_now // 500) % 2 else "")
         w = max(420, f.size(plain(shown))[0] + 30)
         rect = pygame.Rect(self.W // 2 - w // 2, self.H - 84, w, 42)
-        rr(surf, rect, kb.C(kb.CARD_BG), radius=8,
-           border_color=kb.C(kb.GOLD))
+        soft_shadow(surf, rect, radius=8, offset=3, alpha=44)
+        vgrad(surf, rect, _mixc(kb.CARD_BG, "#ffffff", 0.07),
+              _mixc(kb.CARD_BG, "#000000", 0.08), radius=8,
+              border_color=kb.C(kb.GOLD))
         surf.blit(f.render(plain(shown), True, kb.C(kb.TEXT)),
                   (rect.x + 14, rect.y + 9))
         hf = font(13)
@@ -783,8 +839,10 @@ class HallView:
         text = plain(i18n.t("hall_wait", name=self.wait_for or "?"))
         w = f.size(text)[0] + 36
         rect = pygame.Rect(self.W // 2 - w // 2, self.H - 140, w, 38)
-        rr(surf, rect, kb.C(kb.PANEL), radius=10,
-           border_color=kb.C(kb.BORDER))
+        soft_shadow(surf, rect, radius=10, offset=3, alpha=42)
+        vgrad(surf, rect, _mixc(kb.PANEL, "#ffffff", 0.09),
+              _mixc(kb.PANEL, "#000000", 0.08), radius=10,
+              border_color=kb.C(_mixc(kb.ACCENT, kb.BORDER, 0.5)))
         surf.blit(f.render(text, True, kb.C(kb.TEXT)),
                   (rect.x + 18, rect.y + 8))
 

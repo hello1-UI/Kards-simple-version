@@ -50,6 +50,7 @@ EXPECT = {
     "g": "_practice_entry",
     "h": "_build_casual_select",
     "l": "on_hall",
+    "c": "on_campaign",
     "v": "open_update_dialog",
 }
 
@@ -74,10 +75,10 @@ def _one_screen(app):
 
 
 def headless():
-    print("1. 键位表（主菜单快捷键 13 个）")
+    print("1. 键位表（主菜单快捷键 14 个）")
     import KARDS as gui
     table = gui.App.HOTKEYS
-    check("13 个键齐全", len(table) == 13, len(table))
+    check("14 个键齐全", len(table) == 14, len(table))
     missing = {k: v for k, v in EXPECT.items() if table.get(k) != v}
     check("每个键指向的处理函数与需求一致", not missing, missing)
     bad = {k: v for k, v in table.items() if not callable(getattr(gui.App, v, None))}
@@ -136,15 +137,15 @@ def gui_tests():
         labels = [c.cget("text") for c in all_w
                   if isinstance(c, tk.Label)]
 
-        # ---- 角标：三张入口卡各挂一个字母 ----
+        # ---- 角标：五张入口卡各挂一个字母 ----
         cards = getattr(app, "_menu_cards", ())
-        check("主菜单记下了四张入口卡", len(cards) == 4, cards)
+        check("主菜单记下了五张入口卡", len(cards) == 5, cards)
         got = []
         for c in cards:
             txt = [w.cget("text") for w in kids(c) if isinstance(w, tk.Label)]
-            hit = [t for t in txt if t in ("F", "G", "H", "L")]
+            hit = [t for t in txt if t in ("F", "G", "H", "L", "C")]
             got.extend(hit)
-        check("入口卡带 F/G/H/L 角标", sorted(got) == ["F", "G", "H", "L"], got)
+        check("入口卡带 F/G/H/L/C 角标", sorted(got) == ["C", "F", "G", "H", "L"], got)
         check("工具条带 Q/W/E/R/T/Y 字母",
               {"Q", "W", "E", "R", "T", "Y"} <= set(labels),
               [x for x in labels if len(x) == 1])

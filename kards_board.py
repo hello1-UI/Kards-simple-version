@@ -44,7 +44,7 @@ import kards_shop as shop
 # import，改动需两边同步」—— 事实上已经悄悄不同步了（稀有度宝石恒灰）。
 import kards_theme as theme
 from kards_theme import (BG, BG_ALT, PANEL, PANEL_ALT, CARD_BG, TEXT, DIM,
-                         MUTE, BORDER, RED, GREEN, GOLD,
+                         MUTE, BORDER, RED, GREEN, GOLD, ACCENT,
                          BTN, PRIMARY, DANGER,
                          ROW_BG, ROW_EDGE, MID_BG, LOG_BG, HAND_AREA,
                          NATION_COLOR, rarity_color,
@@ -236,6 +236,114 @@ def rr(surf, rect, color, radius=6, width=0, border_color=None):
     if border_color is not None:
         pygame.draw.rect(surf, border_color, r, width=width or 1,
                          border_radius=radius)
+
+
+# ---------------------------------------------------------------- 视觉增强原语
+# rr() 的纯色填充层次感弱。下面提供带缓存的渐变/高光/阴影原语，让界面更精致。
+# 两条硬约束（draw() 每帧调用）：
+#   1. 生成的 surface 全部缓存，绝不在绘制路径里逐帧重建；
+#   2. key 里放**实际 RGB 元组**而非 token 名 —— 主题切换后颜色变了，key 自然
+#      变、缓存自动换新，不需要手动失效。
+_VIS_CACHE = {}
+_VIS_CACHE_MAX = 512
+
+
+def _vis_cached(key, factory):
+    s = _VIS_CACHE.get(key)
+    if s is None:
+        s = factory()
+        if len(_VIS_CACHE) >= _VIS_CACHE_MAX:
+            _VIS_CACHE.clear()
+        _VIS_CACHE[key] = s
+    return s
+
+
+def _mixc(a, b, t):
+    """混色的 RGB 元组安全版：a/b 可为 hex 字符串或 RGB 元组。
+    theme.lighten/darken 只吃 hex，自定义模板里可能是元组，这里统一兜住。"""
+    ra, rb = C(a), C(b)
+    return tuple(int(ra[i] + (rb[i] - ra[i]) * t) for i in range(3))
+
+
+def vgrad_surface(w, h, top, bottom, radius=8):
+    """垂直渐变圆角 surface（RGBA，圆角外透明）。top/bottom 可为 hex 或 RGB 元组。"""
+    ct, cb = C(top), C(bottom)
+    key = ("vg", w, h, ct, cb, radius)
+
+    def make():
+        grad = pygame.Surface((max(1, w), max(1, h)), pygame.SRCALPHA)
+        if h <= 1 or ct == cb:
+            grad.fill((*ct, 255))
+        else:
+            for y in range(h):
+                t = y / (h - 1)
+                col = (int(ct[0] + (cb[0] - ct[0]) * t),
+                       int(ct[1] + (cb[1] - ct[1]) * t),
+                       int(ct[2] + (cb[2] - ct[2]) * t), 255)
+                pygame.draw.line(grad, col, (0, y), (w, y))
+        if radius and w > 2 and h > 2:
+            mask = pygame.Surface((w, h), pygame.SRCALPHA)
+            pygame.draw.rect(mask, (255, 255, 255, 255),
+                             (0, 0, w, h), border_radius=radius)
+            grad.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        return grad
+
+    return _vis_cached(key, make)
+
+
+def vgrad(surf, rect, top, bottom, radius=8, border_color=None, border_w=1):
+    """渐变圆角矩形填充；可选描边。只换填充方式，不改动 rect 坐标。"""
+    r = pygame.Rect(rect)
+    if r.w <= 0 or r.h <= 0:
+        return
+    surf.blit(vgrad_surface(r.w, r.h, top, bottom, radius), r.topleft)
+    if border_color is not None:
+        pygame.draw.rect(surf, C(border_color), r,
+                         width=border_w or 1, border_radius=radius)
+
+
+def top_gloss(surf, rect, color, radius=8, strength=0.12, height=None):
+    """面板顶部一道由亮到透明的柔光，模拟受光边缘。"""
+    r = pygame.Rect(rect)
+    hh = height or max(3, r.h // 3)
+    key = ("gl", r.w, hh, C(color), strength)
+
+    def make():
+        g = pygame.Surface((max(1, r.w), hh), pygame.SRCALPHA)
+        base = C(color)
+        for y in range(hh):
+            a = int(255 * strength * (1 - y / max(1, hh - 1)))
+            pygame.draw.line(g, (*base, a), (0, y), (max(1, r.w), y))
+        return g
+
+    surf.blit(_vis_cached(key, make), (r.x, r.y))
+
+
+def soft_shadow(surf, rect, radius=10, offset=3, alpha=46):
+    """柔和投影：先画偏移的半透明黑圆角，调用方再画主体盖上去。"""
+    r = pygame.Rect(rect)
+    key = ("sh", r.w, r.h, radius, offset, alpha)
+
+    def make():
+        s = pygame.Surface((max(1, r.w + offset * 2), max(1, r.h + offset * 2)),
+                           pygame.SRCALPHA)
+        pygame.draw.rect(s, (0, 0, 0, alpha),
+                         (offset, offset + 1, r.w, r.h), border_radius=radius)
+        return s
+
+    surf.blit(_vis_cached(key, make), (r.x - offset, r.y - offset))
+
+
+def stat_badge(surf, cx, cy, text, fg, bg=None, fnt=None):
+    """带底衬的数值徽章（攻/防），比裸数字更醒目。返回占用尺寸。"""
+    fnt = fnt or font(15, True)
+    tw, th = fnt.size(str(text))
+    w, h = tw + 10, th + 6
+    bg = bg or "#0e1117"
+    rr(surf, (cx - w // 2, cy - h // 2, w, h), C(bg), radius=(h // 2),
+       border_color=C(theme.mix(bg, fg, 0.4)), width=1)
+    surf.blit(fnt.render(str(text), True, C(fg)), (cx - tw // 2, cy - th // 2))
+    return w, h
 
 
 # ---------------------------------------------------------------- 资产加载
@@ -1374,6 +1482,12 @@ class PygameBoard:
                 pygame.draw.polygon(surf, edge, pts, 1)
 
     def _draw_info(self, surf, L, g, me, foe, human_turn):
+        # 信息条背景：敌我两段淡色带，把状态文字从战场底里分离出来
+        for key, src in (("info_foe", RED), ("info_my", TEXT)):
+            ir = L[key].inflate(8, 4)
+            tint = _mixc(BG_ALT, src if isinstance(src, str) else "#888888", 0.08)
+            rr(surf, ir, C(tint), radius=5,
+               border_color=C(_mixc(BORDER, "#ffffff", 0.04)))
         turn_tag = "" if human_turn else t("turn_tag")
         txt = t("foe_info", name=foe.name, nation=foe.nation, hq=foe.hq,
                 hand=len(foe.hand), kr=foe.kredits,
@@ -1409,14 +1523,23 @@ class PygameBoard:
                 ("cap_my_front", "row_my_front", t("row_my_front")),
                 ("cap_my_rear", "row_my_rear", t("row_my_rear")))
         for capk, rowk, label in caps:
-            rr(surf, L[rowk], C(row_bg), radius=8, border_color=C(row_edge))
+            r = L[rowk]
+            soft_shadow(surf, r, radius=8, offset=2, alpha=34)
+            # 面板上浅下深的微妙渐变，模拟桌面受光；比纯色块有层次
+            vgrad(surf, r, _mixc(row_bg, "#ffffff", 0.045),
+                  _mixc(row_bg, "#000000", 0.05), radius=8,
+                  border_color=C(row_edge))
+            top_gloss(surf, r, "#ffffff", radius=8, strength=0.05, height=3)
             y0 = L[capk].y + 8
             for ln in wrap_text(label, font(13), L[capk].w):
                 surf.blit(font(13).render(ln, True, C(DIM)), (L[capk].x, y0))
                 y0 += 17
 
         # 前线占领条
-        rr(surf, L["mid"], C(mid_bg), radius=6)
+        vgrad(surf, L["mid"], _mixc(mid_bg, "#ffffff", 0.07),
+              _mixc(mid_bg, "#000000", 0.06), radius=6,
+              border_color=C(ROW_EDGE))
+        top_gloss(surf, L["mid"], "#ffffff", radius=6, strength=0.06, height=3)
         owner = g.frontline_owner()
         own_front = sum(1 for u in me.board if u.position == "前线")
         if owner is None:
@@ -1476,17 +1599,25 @@ class PygameBoard:
         r = ref.rect
         mine = ref is self.my_hq_ref
         skin = (self.cosm or {}).get("hq") if mine else None
+        soft_shadow(surf, r, radius=8, offset=3, alpha=50)
         if skin:
             # 总部皮肤只改我方（对手那边各看各的，联机时也不会互相串色）
-            rr(surf, r, C(skin["fill"]), radius=8,
-               border_color=C(skin["edge"]))
+            vgrad(surf, r, _mixc(skin["fill"], "#ffffff", 0.10),
+                  _mixc(skin["fill"], "#000000", 0.12), radius=8,
+                  border_color=C(skin["edge"]))
             pygame.draw.rect(surf, C(skin["accent"]),
                              pygame.Rect(r.x + 3, r.y + 3, r.w - 6, 3),
                              border_radius=2)
         elif mine:
-            rr(surf, r, C("#24303a"), radius=8, border_color=C("#3a6a8a"))
+            vgrad(surf, r, _mixc("#24303a", "#ffffff", 0.10),
+                  _mixc("#1a242c", "#000000", 0.10), radius=8,
+                  border_color=C("#3a6a8a"))
+            top_gloss(surf, r, "#5a9ac8", radius=8, strength=0.14, height=4)
         else:
-            rr(surf, r, C("#3a2430"), radius=8, border_color=C("#8a3a3a"))
+            vgrad(surf, r, _mixc("#3a2430", "#ffffff", 0.10),
+                  _mixc("#2a1a24", "#000000", 0.10), radius=8,
+                  border_color=C("#8a3a3a"))
+            top_gloss(surf, r, "#cc5a5a", radius=8, strength=0.14, height=4)
         img = hq_image(foe.nation, r.w - 12, r.h - 44)
         if img is not None:
             surf.blit(img, (r.x + 6, r.y + 6))
@@ -1549,9 +1680,15 @@ class PygameBoard:
         r = ref.rect.move(ox, oy)
         u = ref.unit
         base = C(CARD_BG)
-        border = C(GOLD) if (ref.ready and not self._busy()) else (
-            C(ref.nat_color))
-        rr(surf, r, base, radius=6, border_color=border)
+        ready = ref.ready and not self._busy()
+        border = C(GOLD) if ready else (C(ref.nat_color))
+        soft_shadow(surf, r, radius=6, offset=2, alpha=42)
+        vgrad(surf, r, _mixc(CARD_BG, "#ffffff", 0.08),
+              _mixc(CARD_BG, "#000000", 0.11), radius=6,
+              border_color=border, border_w=2 if ready else 1)
+        # 可攻击单位：顶部一道金色高光，比单纯金框更醒目
+        if ready:
+            top_gloss(surf, r, GOLD, radius=6, strength=0.16, height=4)
         if ref.flash_tint and self.t_now < ref.flash_tint[1]:
             # 闪烁：按 220ms 周期开关
             if ((self.t_now // 110) % 2) == 0:
@@ -1572,10 +1709,11 @@ class PygameBoard:
             rr(surf, (x, r.y + 44, wch, 16), C("#3a4150"), radius=3)
             surf.blit(font(11).render(ch, True, C(GOLD)), (x + 4, r.y + 46))
             x += wch + 4
-        af = font(17, True)
-        surf.blit(af.render(str(u.attack), True, C(RED)), (r.x + 10, r.bottom - 26))
-        df = font(17, True)
-        surf.blit(df.render(str(u.defense), True, C(GREEN)), (r.right - 26, r.bottom - 26))
+        af = font(16, True)
+        stat_badge(surf, r.x + 19, r.bottom - 17, str(u.attack),
+                   RED, bg=_mixc(BG_ALT, "#000000", 0.28), fnt=af)
+        stat_badge(surf, r.right - 19, r.bottom - 17, str(u.defense),
+                   GREEN, bg=_mixc(BG_ALT, "#000000", 0.28), fnt=af)
         if ref.guard:
             # 小盾牌
             cx, cy = r.right - 16, r.y + 16
@@ -1667,12 +1805,23 @@ class PygameBoard:
     def _draw_card(self, surf, card, r, g, me, playable, eff_cost=None):
         nat = NATION_COLOR.get(card.nation, "#666")
         border = C(nat) if playable else C(BORDER)
-        rr(surf, r, C(CARD_BG), radius=8, border_color=border)
+        soft_shadow(surf, r, radius=8, offset=2, alpha=40)
+        # 卡面：上浅下深渐变 + 描边，比纯色卡面更有质感
+        vgrad(surf, r, _mixc(CARD_BG, "#ffffff", 0.07),
+              _mixc(CARD_BG, "#000000", 0.10), radius=8,
+              border_color=border)
+        # 顶部国家色带：一眼区分阵营（可打出时更亮）
+        band = _mixc(nat, "#ffffff", 0.0 if playable else 0.25)
+        pygame.draw.rect(surf, C(band),
+                         (r.x + 8, r.y, r.w - 16, 3),
+                         border_radius=1)
         if eff_cost is None:
             eff_cost = g.get_cost(card, me)
-        # 费用圆
-        pygame.draw.circle(surf, C(BG_ALT), (r.x + 20, r.y + 20), 14)
-        pygame.draw.circle(surf, C(GOLD), (r.x + 20, r.y + 20), 14, 2)
+        # 费用圆：内圈深色 + 金色双环（细外环 + 柔光内底），数字居中清晰
+        ccx, ccy = r.x + 20, r.y + 20
+        pygame.draw.circle(surf, C(_mixc(BG_ALT, "#000000", 0.15)), (ccx, ccy), 14)
+        pygame.draw.circle(surf, C(GOLD), (ccx, ccy), 14, 2)
+        pygame.draw.circle(surf, C(_mixc(GOLD, "#ffffff", 0.25)), (ccx, ccy), 11, 1)
         cf = font(15, True)
         cs = str(eff_cost)
         surf.blit(cf.render(cs, True, C(GOLD)),
@@ -1706,25 +1855,29 @@ class PygameBoard:
         if img is not None:
             surf.blit(img, art.topleft)
         else:
-            rr(surf, art, C(nat), radius=4)
+            vgrad(surf, art, _mixc(nat, "#ffffff", 0.16),
+                  _mixc(nat, "#000000", 0.18), radius=4,
+                  border_color=C(_mixc(nat, "#000000", 0.3)))
             ch = (card.unit_type[:1] if card.kind == "unit"
                   else ("反" if card.kind == "counter" else "令"))
             bf = font(30, True)
             surf.blit(bf.render(ch, True, C(theme.best_fg(nat))),
                       (art.centerx - bf.size(ch)[0] // 2,
                        art.centery - bf.size(ch)[1] // 2))
+        # 图片区顶部柔光，让卡面有"玻璃"质感
+        top_gloss(surf, art, "#ffffff", radius=4, strength=0.10, height=4)
         # 底部：单位攻/防；指令/反制描述
         if card.kind == "unit":
             kws = kw_text(card.keywords)
             kf = font(11)
             for ln in wrap_text(kws, kf, r.w - 20)[:1]:
                 surf.blit(kf.render(ln, True, C(GOLD)), (r.x + 10, art.bottom + 4))
-            af = font(19, True)
-            surf.blit(af.render(str(card.attack), True, C(RED)),
-                      (r.x + 14, r.bottom - 30))
-            df = font(19, True)
-            surf.blit(df.render(str(card.defense), True, C(GREEN)),
-                      (r.right - 34, r.bottom - 30))
+            # 攻/防改成带底衬徽章，深色底 + 红/绿字，读数一眼清晰
+            af = font(18, True)
+            stat_badge(surf, r.x + 22, r.bottom - 20, str(card.attack),
+                       RED, bg=_mixc(BG_ALT, "#000000", 0.25), fnt=af)
+            stat_badge(surf, r.right - 22, r.bottom - 20, str(card.defense),
+                       GREEN, bg=_mixc(BG_ALT, "#000000", 0.25), fnt=af)
         else:
             df = font(11)
             tag = "【反制】" if card.kind == "counter" else "【指令】"
@@ -1737,9 +1890,16 @@ class PygameBoard:
             surf.blit(dim, r.topleft)
 
     def _draw_log(self, surf, L):
-        rr(surf, L["log"], C(LOG_BG), radius=8, border_color=C(ROW_EDGE))
-        surf.blit(font(13).render(t("log_title"), True, C(DIM)),
-                  (L["log"].x + 8, L["log"].y + 6))
+        lr = L["log"]
+        vgrad(surf, lr, _mixc(LOG_BG, "#ffffff", 0.04),
+              _mixc(LOG_BG, "#000000", 0.04), radius=8,
+              border_color=C(ROW_EDGE))
+        # 标题下一条分隔线，把标题和正文分层
+        sep_y = lr.y + 24
+        pygame.draw.line(surf, C(_mixc(ROW_EDGE, "#ffffff", 0.05)),
+                         (lr.x + 8, sep_y), (lr.right - 8, sep_y), 1)
+        surf.blit(font(13, True).render(t("log_title"), True, C(ACCENT)),
+                  (lr.x + 8, lr.y + 6))
         f = font(12)
         lineh = 17
         maxlines = (L["log"].h - 30) // lineh
@@ -1754,29 +1914,38 @@ class PygameBoard:
             y += lineh
 
     def _draw_buttons(self, surf, L, g, human_turn):
-        # 结束回合
+        # 结束回合：主按钮用渐变 + 高光，非我方回合压暗
         col = PRIMARY if human_turn else PANEL_ALT
-        rr(surf, L["end_btn"], C(col), radius=8)
+        er = L["end_btn"]
+        soft_shadow(surf, er, radius=8, offset=3, alpha=52)
+        vgrad(surf, er, _mixc(col, "#ffffff", 0.16),
+              _mixc(col, "#000000", 0.14), radius=8,
+              border_color=C(_mixc(col, "#ffffff", 0.25)))
+        top_gloss(surf, er, "#ffffff", radius=8,
+                  strength=0.20 if human_turn else 0.06, height=6)
         f = font(16, True)
         label = t("btn_end_turn")
         surf.blit(f.render(label, True, C(TEXT if human_turn else DIM)),
-                  (L["end_btn"].centerx - f.size(label)[0] // 2,
-                   L["end_btn"].centery - 11))
+                  (er.centerx - f.size(label)[0] // 2, er.centery - 11))
         # 速度
-        rr(surf, L["speed_btn"], C(BTN), radius=8)
+        sr = L["speed_btn"]
+        vgrad(surf, sr, _mixc(BTN, "#ffffff", 0.10),
+              _mixc(BTN, "#000000", 0.10), radius=8,
+              border_color=C(_mixc(BTN, "#ffffff", 0.12)))
         fast = getattr(self.app, "fast_ai", False) if self.app else False
         label = t("btn_fast") if fast else t("btn_slow")
         f2 = font(13)
         surf.blit(f2.render(label, True, C(TEXT)),
-                  (L["speed_btn"].centerx - f2.size(label)[0] // 2,
-                   L["speed_btn"].centery - 9))
+                  (sr.centerx - f2.size(label)[0] // 2, sr.centery - 9))
         # 菜单
-        rr(surf, L["menu_btn"], C(BTN), radius=8)
+        mr = L["menu_btn"]
+        vgrad(surf, mr, _mixc(BTN, "#ffffff", 0.10),
+              _mixc(BTN, "#000000", 0.10), radius=8,
+              border_color=C(_mixc(BTN, "#ffffff", 0.12)))
         label = t("btn_board_menu")
         f3 = font(13)
         surf.blit(f3.render(label, True, C(TEXT)),
-                  (L["menu_btn"].centerx - f3.size(label)[0] // 2,
-                   L["menu_btn"].centery - 9))
+                  (mr.centerx - f3.size(label)[0] // 2, mr.centery - 9))
 
     def _draw_drag(self, surf, L):
         d = self.drag

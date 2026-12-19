@@ -45,6 +45,7 @@ import kards_musicdl as musicdl
 import kards_musicpack as musicpack
 import kards_shop as shop
 import kards_quests as quests
+import kards_campaign as campaign
 # 配色/字体清单的唯一真源（与 kards_board.py 共用，别再抄第二份）
 import kards_theme as theme
 from kards_theme import (BG, BG_ALT, PANEL, PANEL_ALT, CARD_BG, CARD_DIM,
@@ -426,8 +427,9 @@ class GUIGame(core.Game):
 class CardWidget(tk.Frame):
     def __init__(self, master, title, sub, cost, color, on_click=None,
                  atk=None, defense=None, big=False, selected=False, draggable=False,
-                 rarity=None, border=None, dim=False, hint=None, hotkey=None):
-        w, h = (200, 230) if big else (130, 150)
+                 rarity=None, border=None, dim=False, hint=None, hotkey=None,
+                 glyph=None, card_size=None):
+        w, h = card_size if card_size else ((200, 230) if big else (130, 150))
         bg = CARD_SEL if selected else (CARD_DIM if dim else CARD_BG)
         hl = GOLD if selected else (border or BORDER)
         super().__init__(master, width=w, height=h, bg=bg, bd=0,
@@ -443,6 +445,14 @@ class CardWidget(tk.Frame):
 
         mid = tk.Frame(self, bg=bg)
         mid.pack(expand=True, fill="both")
+        # 大入口卡的水印大字：用主题色淡化到接近底色，填充卡片中部的留白。
+        # 作为 mid 的首个子控件 place（不参与 pack），后创建的副标题文字会盖在
+        # 它上面 —— 水印就成了背景装饰，不影响任何文字排布。
+        if glyph and big:
+            wk = theme.mix(color, bg, 0.90) if isinstance(color, str) else bg
+            tk.Label(mid, text=glyph, bg=bg, fg=wk,
+                     font=(FONT_FAMILY, 56, "bold")).place(relx=0.5, rely=0.62,
+                                                           anchor="center")
         if atk is not None:
             tk.Label(mid, text=str(atk), bg=bg, fg=GOLD,
                      font=(FONT_FAMILY, 16, "bold")).pack(side="left", expand=True)
@@ -809,6 +819,7 @@ class App(tk.Tk):
         "g": "_practice_entry",         # 练习
         "h": "_build_casual_select",    # 休闲
         "l": "on_hall",                 # 休战大厅（走动场景）
+        "c": "on_campaign",             # 战役
         "v": "open_update_dialog",      # 版本 / 检查更新
     }
 
@@ -1010,51 +1021,78 @@ class App(tk.Tk):
         # ---- 标题区 ----
         hero = tk.Frame(self.start_frame, bg=BG)
         hero.pack(expand=True)
-        tk.Label(hero, text=i18n.t("app_title"), bg=BG, fg=TEXT,
-                 font=(FONT_FAMILY, 46, "bold")).pack()
-        # 强调下划线：Canvas 画两段，左粗右细，比一根纯色横线有层次
-        line = tk.Canvas(hero, width=220, height=5, bg=BG,
+        # 标题：Canvas 双层文字（底层低对比辉光 + 顶层正文），比单层 Label 有焦点
+        title_text = i18n.t("app_title")
+        title_font = (FONT_FAMILY, 46, "bold")
+        # 用 tkfont 精确测量文字宽度（字体已加载），留足余量避免首尾被裁
+        try:
+            mf = tkfont.Font(family=FONT_FAMILY, size=46, weight="bold")
+            tw = mf.measure(title_text) + 24
+        except Exception:                              # noqa: BLE001
+            tw = max(420, sum(46 if ord(ch) > 127 else 27 for ch in title_text) + 40)
+        tc = tk.Canvas(hero, width=tw, height=62, bg=BG,
+                       highlightthickness=0, bd=0)
+        tc.create_text(tw // 2 + 2, 32, text=title_text, font=title_font,
+                       fill=theme.mix(ACCENT, BG, 0.62))
+        tc.create_text(tw // 2, 30, text=title_text, font=title_font, fill=TEXT)
+        tc.pack()
+        # 强调下划线：Canvas 画三段，中间粗两端细，比一根纯色横线有层次
+        line = tk.Canvas(hero, width=260, height=5, bg=BG,
                          highlightthickness=0, bd=0)
-        line.create_rectangle(0, 0, 150, 3, fill=ACCENT, outline="")
-        line.create_rectangle(156, 0, 220, 3, fill=theme.mix(ACCENT, BG, 0.55),
+        line.create_rectangle(0, 1, 70, 3, fill=theme.mix(ACCENT, BG, 0.55),
+                              outline="")
+        line.create_rectangle(76, 0, 196, 4, fill=ACCENT, outline="")
+        line.create_rectangle(202, 1, 260, 3, fill=theme.mix(ACCENT, BG, 0.55),
                               outline="")
         line.pack(pady=(6, 10))
         tk.Label(hero, text=i18n.t("app_subtitle"), bg=BG, fg=DIM,
                  font=FONT).pack(pady=(0, 34))
 
-        # ---- 三张入口卡：排位联机 / 练习 / 休闲 ----
+        # ---- 五张入口卡：排位联机 / 练习 / 休闲 / 大厅 / 战役 ----
+        # 5 张卡用缩小尺寸（168×196）+ 小 padx，保证最小窗口 1024 宽也放得下，
+        # 不会把「开始/战役」按钮挤出屏幕（小屏适配的老坑）。
+        menu_card_size = (168, 196)
         row = tk.Frame(hero, bg=BG)
         row.pack()
         battle = CardWidget(row, title=i18n.t("battle_title"),
                             sub=i18n.t("battle_sub"), cost=None,
                             color=DANGER, big=True, on_click=self.on_battle,
-                            hint=i18n.t("home_card_battle_hint"), hotkey="F")
-        battle.pack(side="left", padx=12, ipady=10)
+                            hint=i18n.t("home_card_battle_hint"), hotkey="F",
+                            glyph="战", card_size=menu_card_size)
+        battle.pack(side="left", padx=6, ipady=10)
         practice = CardWidget(row, title=i18n.t("practice_title"),
                               sub=i18n.t("practice_sub"), cost=None,
                               color=PRIMARY, big=True,
                               on_click=lambda: self._build_nation_select(),
-                              hint=i18n.t("home_card_practice_hint"), hotkey="G")
-        practice.pack(side="left", padx=12, ipady=10)
+                              hint=i18n.t("home_card_practice_hint"), hotkey="G",
+                              glyph="练", card_size=menu_card_size)
+        practice.pack(side="left", padx=6, ipady=10)
         casual = CardWidget(row, title=i18n.t("casual_title"),
                             sub=i18n.t("casual_sub"), cost=None,
                             color=ACCENT, big=True,
                             on_click=self._build_casual_select,
-                            hint=i18n.t("home_card_casual_hint"), hotkey="H")
-        casual.pack(side="left", padx=12, ipady=10)
+                            hint=i18n.t("home_card_casual_hint"), hotkey="H",
+                            glyph="闲", card_size=menu_card_size)
+        casual.pack(side="left", padx=6, ipady=10)
         hall = CardWidget(row, title=i18n.t("hall_title"),
                           sub=i18n.t("hall_card_sub"), cost=None,
                           color=SUCCESS, big=True,
                           on_click=self.on_hall,
-                          hint=i18n.t("hall_card_hint"), hotkey="L")
-        hall.pack(side="left", padx=12, ipady=10)
+                          hint=i18n.t("hall_card_hint"), hotkey="L",
+                          glyph="厅", card_size=menu_card_size)
+        hall.pack(side="left", padx=6, ipady=10)
+        cp = CardWidget(row, title=i18n.t("campaign_title"),
+                        sub=i18n.t("campaign_sub"), cost=None,
+                        color=GOLD, big=True, on_click=self.on_campaign,
+                        hint=i18n.t("campaign_need_login")
+                             if not self.account else i18n.t("campaign_sub"),
+                        hotkey="C", glyph="役", card_size=menu_card_size)
+        cp.pack(side="left", padx=6, ipady=10)
         # 主菜单判据（见 _on_main_menu）：这些入口卡随主菜单一起生灭
-        self._menu_cards = (battle, practice, casual, hall)
+        self._menu_cards = (battle, practice, casual, hall, cp)
         self._back_action = None      # 主菜单没有上一层（P 不响应）
-        bind_hover_tree(battle)
-        bind_hover_tree(practice)
-        bind_hover_tree(casual)
-        bind_hover_tree(hall)
+        for w in self._menu_cards:
+            bind_hover_tree(w)
 
         tk.Label(hero, text=i18n.t("home_hint"), bg=BG, fg=MUTE,
                  font=FONT_S).pack(pady=(26, 0))
@@ -3883,6 +3921,274 @@ class App(tk.Tk):
         # 正常返回：主菜单一直都在底下，无需重建
 
 
+    # ---------------- 战役模式 ----------------
+
+    def on_campaign(self):
+        """战役入口（主菜单第 5 卡 / C 键）。
+
+        账号级永久解锁：达到 15 段免费开启，否则 38 钻开启，达标后退还。
+        游客可浏览战役列表，但开局/解锁需先登录。
+        """
+        if not self.account:
+            # 游客：仍可看列表，但给出登录引导（开局时再拦截）
+            self._build_campaign_select()
+            try:
+                messagebox.showinfo(i18n.t("campaign_title"),
+                                    i18n.t("campaign_need_login"))
+            except Exception:                        # noqa: BLE001
+                pass
+            return
+        if not account.is_campaign_unlocked(self.account):
+            if not self._campaign_unlock_dialog():
+                return                              # 取消 → 留主菜单
+        self._build_campaign_select()
+
+    def _campaign_unlock_dialog(self):
+        """解锁对话框：达标免费 / 38 钻立即开启。返回是否最终已解锁。"""
+        # 同角色窗口只留一个
+        for w in self.winfo_children():
+            if isinstance(w, tk.Toplevel) and getattr(w, "role", "") == "campaign_unlock":
+                w.lift()
+                return account.is_campaign_unlocked(self.account)
+        import kards_campaign as KP
+        cost = KP.UNLOCK_DIAMONDS
+        tier_ok = self._campaign_rank_ok()
+        win = tk.Toplevel(self)
+        win.role = "campaign_unlock"
+        win.title(i18n.t("campaign_lock_title"))
+        win.configure(bg=BG)
+        fit_geometry(win, "520x420")
+        win.resizable(False, False)
+        win.transient(self)
+        win.grab_set()
+
+        tk.Label(win, text=i18n.t("campaign_lock_title"), bg=BG, fg=GOLD,
+                 font=FONT_XL).pack(pady=(22, 12))
+        tk.Label(win, text=i18n.t("campaign_lock_body", cost=cost),
+                 bg=BG, fg=TEXT, font=FONT, wraplength=440,
+                 justify="center").pack(pady=(0, 10))
+
+        # 当前状态：段位 + 钻石
+        st = self._rank_state(force=True)
+        tier = st.get("tier", "?") if st else "?"
+        cur = account.get_currency(self.account)
+        info = "{}: {}   |   {}: {}".format(
+            i18n.t("rank_current"), tier,
+            i18n.t("currency_diamonds", n=cur["diamonds"]), "")
+        tk.Label(win, text=info, bg=BG, fg=DIM, font=FONT_S).pack(pady=(0, 18))
+
+        outcome = {"ok": False}
+
+        def do_unlock():
+            ok, err, refunded = account.campaign_unlock(self.account)
+            if not ok and err == "already":
+                outcome["ok"] = True
+                win.destroy()
+                return
+            if not ok:
+                msg = {"guest": "campaign_err_guest",
+                       "no_diamonds": "campaign_err_diamonds",
+                       "backend": "campaign_err_guest"}.get(err, "campaign_err_guest")
+                messagebox.showwarning(i18n.t("campaign_title"), i18n.t(msg))
+                return
+            outcome["ok"] = True
+            extra = i18n.t("campaign_unlock_refund", n=refunded) if refunded else ""
+            self._refresh_account_btn()
+            win.destroy()
+            messagebox.showinfo(i18n.t("campaign_title"),
+                                i18n.t("campaign_unlock_ok") +
+                                (("\n" + extra) if extra else ""))
+
+        btn_text = (i18n.t("campaign_unlock_free") if tier_ok
+                    else i18n.t("campaign_unlock_pay", cost=cost))
+        tk.Button(win, text=btn_text, bg=PRIMARY, fg=TEXT, font=FONT_B,
+                  bd=0, padx=28, pady=10, cursor="hand2",
+                  activebackground=BTN_HOVER, activeforeground=TEXT,
+                  command=do_unlock).pack(pady=(0, 10))
+        tk.Button(win, text=i18n.t("campaign_back"), bg=BTN, fg=TEXT,
+                  font=FONT_S, bd=0, padx=20, pady=6, cursor="hand2",
+                  activebackground=BTN_HOVER, activeforeground=TEXT,
+                  command=win.destroy).pack()
+        win.protocol("WM_DELETE_WINDOW", win.destroy)
+        self.wait_window(win)
+        return outcome["ok"] or account.is_campaign_unlocked(self.account)
+
+    def _campaign_rank_ok(self):
+        """当前账号是否达到 15 段（用于解锁对话框展示，真值判定在账号层）。"""
+        st = self._rank_state(force=True)
+        if not st:
+            return False
+        import kards_campaign as KP
+        return int(st.get("tier", 99)) <= KP.UNLOCK_TIER
+
+    def _build_campaign_select(self):
+        """战役列表 + 详情：左 3 列网格，右侧详情面板。"""
+        self._destroy_alive("start_frame")
+        self.start_frame = tk.Frame(self, bg=BG)
+        self.start_frame.pack(expand=True, fill="both")
+        tk.Frame(self.start_frame, bg=ACCENT, height=4).pack(fill="x")
+        tk.Button(self.start_frame, text=i18n.t("btn_back") + "  P", bg=BTN,
+                  fg=TEXT, font=FONT_S, bd=0, padx=14, pady=6, cursor="hand2",
+                  command=self._campaign_back).pack(anchor="w", padx=18, pady=10)
+        self._back_action = self._campaign_back
+        lang = i18n.get_lang()
+
+        head = tk.Frame(self.start_frame, bg=BG)
+        head.pack(fill="x", padx=18)
+        tk.Label(head, text=i18n.t("campaign_list_title"), bg=BG, fg=TEXT,
+                 font=FONT_XL).pack(anchor="w")
+        tk.Label(head, text=i18n.t("campaign_list_sub"), bg=BG, fg=DIM,
+                 font=FONT_S).pack(anchor="w", pady=(2, 8))
+
+        body = tk.Frame(self.start_frame, bg=BG)
+        body.pack(expand=True, fill="both", padx=14, pady=(4, 12))
+        # 用 grid 锁死列宽：第 1 列（详情）固定 380，第 0 列自适应。
+        # pack 下 left 先 expand 会吃掉 right 的空间，导致详情面板被顶出屏幕右缘
+        # （小屏实测踩坑）；grid 的 minsize+weight 能可靠保留右列。
+        body.columnconfigure(0, weight=1)
+        body.columnconfigure(1, minsize=380, weight=0)
+        body.rowconfigure(0, weight=1)
+        left = tk.Frame(body, bg=PANEL, padx=8, pady=10)
+        left.grid(row=0, column=0, sticky="nsew")
+        right = tk.Frame(body, bg=PANEL, padx=14, pady=14)
+        right.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
+        right.grid_propagate(False)
+
+        unlocked = bool(self.account) and account.is_campaign_unlocked(self.account)
+        self._campaign_sel = {"cid": None, "role": "attacker"}
+
+        # 左：3 列网格卡片
+        grid = tk.Frame(left, bg=PANEL)
+        grid.pack()
+        for i, c in enumerate(campaign.CAMPAIGNS):
+            r, col = divmod(i, 3)
+            name = campaign.field(c["id"], "name", lang)
+            date = campaign.field(c["id"], "date", lang)
+            card = tk.Frame(grid, bg=CARD_BG, bd=0, highlightthickness=2,
+                            highlightbackground=BORDER, highlightcolor=GOLD,
+                            width=160, height=92, cursor="hand2")
+            card.grid(row=r, column=col, padx=5, pady=5)
+            card.pack_propagate(False)
+            gate = "" if unlocked else "🔒 "
+            tk.Label(card, text=gate + name, bg=CARD_BG, fg=TEXT,
+                     font=FONT_S, wraplength=148, justify="center").pack(pady=(10, 2))
+            tk.Label(card, text=date, bg=CARD_BG, fg=GOLD,
+                     font=FONT_S).pack()
+            lockstate = (i18n.t("campaign_unlocked") if unlocked
+                         else i18n.t("campaign_locked"))
+            tk.Label(card, text=lockstate, bg=CARD_BG,
+                     fg=GREEN if unlocked else MUTE, font=FONT_S).pack()
+            card.bind("<Button-1>",
+                      lambda e, cid=c["id"]: self._campaign_detail(cid, right))
+            bind_hover_tree(card)
+
+        self._campaign_detail_area = right
+        # 默认选中第一场
+        self._campaign_detail(campaign.CAMPAIGNS[0]["id"], right)
+        self._mark_screen()
+
+    def _campaign_detail(self, cid, parent):
+        """右侧详情：五字段 + 进攻/防守选择 + 开始按钮。"""
+        self._campaign_sel["cid"] = cid
+        for w in parent.winfo_children():
+            w.destroy()
+        lang = i18n.get_lang()
+        unlocked = bool(self.account) and account.is_campaign_unlocked(self.account)
+
+        tk.Label(parent, text=campaign.field(cid, "name", lang), bg=PANEL,
+                 fg=GOLD, font=FONT_B, wraplength=348,
+                 justify="center").pack(pady=(0, 12))
+
+        rows = [
+            ("campaign_field_date", "date"),
+            ("campaign_field_sides", "sides"),
+            ("campaign_field_result", "result"),
+            ("campaign_field_sign", "significance"),
+        ]
+        for label_key, field in rows:
+            line = tk.Frame(parent, bg=PANEL)
+            line.pack(fill="x", pady=3)
+            tk.Label(line, text=i18n.t(label_key) + "：", bg=PANEL, fg=DIM,
+                     font=FONT_S, width=8, anchor="w").pack(side="left")
+            tk.Label(line, text=campaign.field(cid, field, lang), bg=PANEL,
+                     fg=TEXT, font=FONT_S, wraplength=250,
+                     justify="left").pack(side="left", fill="x")
+
+        tk.Label(parent, text=i18n.t("campaign_role_tip"), bg=PANEL, fg=DIM,
+                 font=FONT_S).pack(pady=(16, 6))
+        roles = tk.Frame(parent, bg=PANEL)
+        roles.pack()
+        self._campaign_role_btns = {}
+        for role, key in (("attacker", "campaign_role_attack"),
+                          ("defend", "campaign_role_defend")):
+            b = tk.Button(roles, text=i18n.t(key), bg=BTN, fg=TEXT,
+                          font=FONT_B, bd=2,
+                          overrelief="ridge", padx=18, pady=8, cursor="hand2",
+                          activebackground=BTN_HOVER, activeforeground=TEXT,
+                          command=lambda rr=role: self._campaign_pick_role(rr))
+            b.pack(side="left", padx=8)
+            self._campaign_role_btns[role] = b
+        self._campaign_pick_role(self._campaign_sel["role"])
+
+        tk.Button(parent, text=i18n.t("campaign_start"),
+                  bg=PRIMARY if unlocked else BTN, fg=TEXT, font=FONT_B,
+                  bd=0, padx=28, pady=10, cursor="hand2",
+                  activebackground=BTN_HOVER, activeforeground=TEXT,
+                  command=self._campaign_start).pack(pady=(18, 4))
+
+    def _campaign_pick_role(self, role):
+        self._campaign_sel["role"] = role
+        for k, b in getattr(self, "_campaign_role_btns", {}).items():
+            if not b.winfo_exists():
+                continue
+            sel = (k == role)
+            b.configure(highlightbackground=GOLD if sel else BORDER,
+                        highlightcolor=GOLD,
+                        bg=PRIMARY if sel else BTN,
+                        bd=2 if sel else 1)
+
+    def _campaign_back(self):
+        self._destroy_alive("start_frame")
+        self._build_start()
+
+    def _campaign_start(self):
+        """按选中战役 + 阵营开局：固定卡组、AI 扮演另一方。"""
+        sel = self._campaign_sel
+        cid = sel.get("cid")
+        if not cid:
+            return
+        if not self.account:
+            messagebox.showinfo(i18n.t("campaign_title"),
+                                i18n.t("campaign_need_login"))
+            return
+        if not account.is_campaign_unlocked(self.account):
+            if not self._campaign_unlock_dialog():
+                return
+        role = sel.get("role", "attacker")
+        self._start_campaign(cid, role)
+
+    def _start_campaign(self, cid, role):
+        """用固定卡组开启战役对局：玩家扮演所选方，AI 扮演另一方。
+
+        role: "attacker" → 玩家进攻方、AI 防守方；"defend" 反之。
+        战役不结算段位（走 casual 分支），但记战绩/金币/任务。
+        """
+        if campaign.get(cid) is None:
+            return
+        # 玩家/AI 的国家与对应固定卡组
+        if role == "attacker":
+            my_nation = campaign.nation_of(cid, "attacker")
+            ai_nation = campaign.nation_of(cid, "defender")
+            deck_role = "attacker"
+        else:
+            my_nation = campaign.nation_of(cid, "defender")
+            ai_nation = campaign.nation_of(cid, "attacker")
+            deck_role = "defender"
+        deck = campaign.build_campaign_deck(cid, deck_role, self.db)
+        # 战役=不结算段位：casual=True 一路带进对局（与休闲同一分支）
+        self.new_game(my_nation, deck=deck, casual=True,
+                      ai_nation=ai_nation, campaign_id=cid)
+
     # ---------------- 休闲模式：选对手类型 ----------------
 
     def _build_casual_select(self):
@@ -5745,9 +6051,11 @@ class App(tk.Tk):
         self.new_game(self.deck_nation, deck, casual=self.casual)
 
     # ---------------- 开新对局（随机匹配 + 随机先手）----------------
-    def new_game(self, nation, deck=None, casual=False):
+    def new_game(self, nation, deck=None, casual=False, ai_nation=None,
+                 campaign_id=None):
         self.casual = bool(casual)
-        ai_nation = random.choice(core.MAIN_NATIONS)  # 随机匹配，可能内战
+        self._campaign_id = campaign_id
+        ai_nation = ai_nation or random.choice(core.MAIN_NATIONS)  # 随机匹配，可能内战
         # 对战界面只有 pygame 一种（经典 tkinter 界面已删除）。必须先激活：
         # 开局日志要进棋盘日志面板。激活失败说明 pygame 缺失/装坏 —— 直接
         # 不开局并明确报错，好过开局后面对一个没有视图的控制器。
@@ -5771,7 +6079,11 @@ class App(tk.Tk):
         self.game.draw_cards(second, 1)  # 后手多抽一张
 
         mirror = "（内战！）" if nation == ai_nation else ""
-        self.add_log(f"你选择了 {nation}（{p1.hq_card.name}），对手是 {ai_nation} 阵营{mirror}")
+        if campaign_id:
+            bname = campaign.field(campaign_id, "name", i18n.get_lang())
+            self.add_log(f"【战役·{bname}】你扮演 {nation}，对手是 {ai_nation} 阵营")
+        else:
+            self.add_log(f"你选择了 {nation}（{p1.hq_card.name}），对手是 {ai_nation} 阵营{mirror}")
         self.add_log(f"本轮先手: {self.initiative}。指挥官，祝你好运！")
         self.busy = True
         self.refresh()
@@ -6612,7 +6924,12 @@ class App(tk.Tk):
             # 联机 → 完整排位结算；人机 → 每 2 胜折算 1 星（负场不动段位）。
             # 休闲模式（AI / 真人）**不结算段位**：星数一点不动，但战绩/金币/任务照记。
             # 平局按规则不存在；真出了也不动段位（不让异常结算打花数据）。
-            if result in ("win", "lose"):
+            camp_id = getattr(self, "_campaign_id", None)
+            if camp_id and result == "win":
+                rank_line = i18n.t("campaign_result_win")
+            elif camp_id and result == "lose":
+                rank_line = i18n.t("campaign_result_lose")
+            elif result in ("win", "lose"):
                 if self.casual:
                     rank_line = i18n.t("casual_no_rank")
                 elif getattr(self, "_game_online", False):
@@ -6621,6 +6938,15 @@ class App(tk.Tk):
                     rank_line = self._rank_settle_ai(result)
             elif self.casual:
                 rank_line = i18n.t("casual_no_rank")
+            # 战役：段位变动后尝试一次性退还 38 钻（达到 15 段）
+            if camp_id:
+                try:
+                    refunded = account.campaign_refund_if_eligible(self.account)
+                    if refunded:
+                        self.add_log(i18n.t("campaign_unlock_refund", n=refunded))
+                        self._refresh_account_btn()
+                except Exception:                    # noqa: BLE001
+                    pass
             self._refresh_account_btn()
             self._refresh_quest_btn()
         rw = account.currency_reward(result, name=self.account)
@@ -6670,6 +6996,18 @@ class App(tk.Tk):
         line = rank.describe(ch, i18n.t)
         if line:
             self.add_log(i18n.t("rank_log", text=line))
+        # 战场上升段后，若此前花钻开了战役，达到 15 段就一次性退还
+        if self.account:
+            try:
+                refunded = account.campaign_refund_if_eligible(self.account)
+                if refunded:
+                    msg = i18n.t("campaign_unlock_refund", n=refunded)
+                    self.add_log(msg)
+                    if line:
+                        line += "  " + msg
+                    self._refresh_account_btn()
+            except Exception:                        # noqa: BLE001
+                pass
         return line
 
     # ---------------- 胜利 / 失败结算动画 ----------------

@@ -331,9 +331,9 @@ def client_tests():
     cards = []
     def find_cards(w):
         try:
-            # CardWidget：固定宽 200 的 Frame（pack 时 ipady 会把高度撑到 250），
-            # 标题是它第一个子 Label
-            if (w.winfo_width() == 200 and type(w).__name__ == "CardWidget"
+            # CardWidget：主菜单入口卡宽 168（旧版 200，五卡小屏适配后缩小），
+            # pack 时 ipady 会把高度撑高；标题是它第一个子 Label
+            if (w.winfo_width() in (200, 168) and type(w).__name__ == "CardWidget"
                     and w.winfo_children()):
                 first = w.winfo_children()[0]
                 title = str(first.cget("text"))
