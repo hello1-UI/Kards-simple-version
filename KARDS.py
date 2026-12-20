@@ -4385,15 +4385,21 @@ class App(tk.Tk):
         if role == "attacker":
             my_nation = campaign.nation_of(cid, "attacker")
             ai_nation = campaign.nation_of(cid, "defender")
-            deck_role = "attacker"
+            deck_role, ai_role = "attacker", "defender"
         else:
             my_nation = campaign.nation_of(cid, "defender")
             ai_nation = campaign.nation_of(cid, "attacker")
-            deck_role = "defender"
-        deck = campaign.build_campaign_deck(cid, deck_role, self.db)
+            deck_role, ai_role = "defender", "attacker"
+        # 「卡组固定」指 39 张牌的构成固定（双方都是），不是出牌顺序固定：
+        # build_campaign_deck 是确定性构建，这里每局都要各自重新洗牌，
+        # 否则每把起手/抽牌顺序完全一样。AI 也用另一方的固定卡组，不再随机组牌。
+        deck = list(campaign.build_campaign_deck(cid, deck_role, self.db))
+        ai_deck = list(campaign.build_campaign_deck(cid, ai_role, self.db))
+        random.shuffle(deck)
+        random.shuffle(ai_deck)
         # 战役=不结算段位：casual=True 一路带进对局（与休闲同一分支）
         self.new_game(my_nation, deck=deck, casual=True,
-                      ai_nation=ai_nation, campaign_id=cid)
+                      ai_nation=ai_nation, campaign_id=cid, ai_deck=ai_deck)
 
     # ---------------- 休闲模式：选对手类型 ----------------
 
@@ -6258,7 +6264,7 @@ class App(tk.Tk):
 
     # ---------------- 开新对局（随机匹配 + 随机先手）----------------
     def new_game(self, nation, deck=None, casual=False, ai_nation=None,
-                 campaign_id=None):
+                 campaign_id=None, ai_deck=None):
         self.casual = bool(casual)
         self._campaign_id = campaign_id
         ai_nation = ai_nation or random.choice(core.MAIN_NATIONS)  # 随机匹配，可能内战
@@ -6269,7 +6275,9 @@ class App(tk.Tk):
             messagebox.showerror(i18n.t("msg_error"), i18n.t("err_need_pygame"))
             return
         p1 = core.Player("你", nation, deck if deck is not None else core.build_deck(nation, self.db))
-        p2 = core.Player("AI", ai_nation, core.build_deck(ai_nation, self.db))
+        # 战役传入 AI 方的固定卡组（已洗牌）；其它模式仍随机组牌
+        p2_deck = ai_deck if ai_deck is not None else core.build_deck(ai_nation, self.db)
+        p2 = core.Player("AI", ai_nation, p2_deck)
         self.game = GUIGame(p1, p2, self.add_log, self.on_game_event)
         self._game_online = False       # 人机练习 → 每 2 胜折算 1 星
         self._music_play("battle")

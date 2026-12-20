@@ -219,6 +219,82 @@ if has_tk:
     app.show_end_animation = orig_end
     app._campaign_id = None
 
+    # ============================================================ 4b. 战役开局：每局洗牌 + AI 也用固定卡组
+    print("== 4b. 战役开局洗牌与双方固定卡组 ==")
+
+    def _names(deck):
+        return sorted(x.name for x in deck)
+
+    cap_calls = []
+    orig_new_game = app.new_game
+    app.new_game = lambda *a, **k: cap_calls.append((a, k))
+    try:
+        for _ in range(10):
+            app._start_campaign("dunkirk", "attacker")
+        app._start_campaign("dunkirk", "defend")
+    finally:
+        app.new_game = orig_new_game
+    exp_att = C.build_campaign_deck("dunkirk", "attacker", app.db)
+    exp_def = C.build_campaign_deck("dunkirk", "defender", app.db)
+    exp_att_names, exp_def_names = _names(exp_att), _names(exp_def)
+    ok_args = (len(cap_calls) == 11 and
+               all(k.get("campaign_id") == "dunkirk" and k.get("casual") is True
+                   and k.get("deck") is not None and k.get("ai_deck") is not None
+                   for _a, k in cap_calls))
+    check("战役开局把双方固定卡组传入 new_game", ok_args)
+    if ok_args:
+        att_calls, def_call = cap_calls[:10], cap_calls[10]
+        check("进攻方：玩家=进攻固定卡组 / AI=防守固定卡组",
+              all(a[0] == C.nation_of("dunkirk", "attacker")
+                  and _names(k["deck"]) == exp_att_names
+                  and _names(k["ai_deck"]) == exp_def_names
+                  for a, k in att_calls))
+        da, dk = def_call
+        check("防守方：玩家=防守固定卡组 / AI=进攻固定卡组",
+              da[0] == C.nation_of("dunkirk", "defender")
+              and _names(dk["deck"]) == exp_def_names
+              and _names(dk["ai_deck"]) == exp_att_names)
+        my_orders = {tuple(x.name for x in k["deck"]) for _a, k in att_calls}
+        ai_orders = {tuple(x.name for x in k["ai_deck"]) for _a, k in att_calls}
+        check("玩家卡组每局重新洗牌（顺序不再固定）", len(my_orders) > 1,
+              f"{len(my_orders)} 种顺序")
+        check("AI 卡组每局重新洗牌（顺序不再固定）", len(ai_orders) > 1,
+              f"{len(ai_orders)} 种顺序")
+
+    # 走真实 new_game（桩掉 pygame 棋盘与 after 调度），核对实际拿到的牌
+    real_games = []
+    orig_activate = gui.App._activate_pyboard
+    orig_run = gui.App._run_pyboard
+    gui.App._activate_pyboard = lambda self: True
+    gui.App._run_pyboard = lambda self: real_games.append(self.game)
+    app.after = lambda ms, fn=None, *a, **k: "stub"
+    try:
+        for _ in range(6):
+            app._start_campaign("dunkirk", "attacker")
+    finally:
+        gui.App._activate_pyboard = orig_activate
+        gui.App._run_pyboard = orig_run
+        del app.after
+    check("实际开局 6 局都建立了对局", len(real_games) == 6, str(len(real_games)))
+    if len(real_games) == 6:
+        def _all_cards(p):
+            return p.deck + p.hand
+        check("实战：玩家拿进攻固定卡组（含手牌共 39）",
+              all(_names(_all_cards(g.players[0])) == exp_att_names
+                  for g in real_games))
+        check("实战：AI 拿防守固定卡组（非随机组牌）",
+              all(_names(_all_cards(g.players[1])) == exp_def_names
+                  for g in real_games))
+        check("实战：玩家每局抽牌顺序不同",
+              len({tuple(c.name for c in _all_cards(g.players[0])) for g in real_games}) > 1)
+        check("实战：AI 每局抽牌顺序不同",
+              len({tuple(c.name for c in _all_cards(g.players[1])) for g in real_games}) > 1)
+    app.game = None
+    app._campaign_id = None
+    app.busy = False
+    app.casual = False
+    real_games.clear()
+
     # ============================================================ 5. 战役选择界面
     print("== 5. 战役选择界面（卡片选中/悬停/角色按钮/详情完整）==")
     app._build_campaign_select()
