@@ -789,8 +789,15 @@ def render_outro(t, dur):
         pill(d, W // 2, 646 + (1 - a2) * 10, "github.com/hello1-UI/Kards-simple-version",
              28, TEXT, bg=(26, 31, 40, 240), outline=(92, 104, 122, 255),
              pad_x=34, pad_y=13, alpha=a2)
-        T(d, (W // 2, 738 + (1 - a2) * 10), "游戏内「检查更新」即可升级", 27, SUB,
+        T(d, (W // 2, 730 + (1 - a2) * 10), "游戏内「检查更新」即可升级", 27, SUB,
           anchor="mm", alpha=a2)
+    stamp(base, lay, ga * go)
+
+    lay, d = new_layer()
+    a3 = ease_out(clamp((t - 0.84) / 0.45))
+    if a3 > 0:
+        T(d, (W // 2, 796 + (1 - a3) * 8), "正常情况下只在周六 / 周日更新（北京时间）", 27, GOLD_HI,
+          anchor="mm", track=2, alpha=a3)
     stamp(base, lay, ga * go)
 
     return base.convert("RGB")

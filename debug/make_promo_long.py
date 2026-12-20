@@ -538,7 +538,7 @@ def render_title(t):
         draw_tracked(d, cx, py + ph / 2, "3 分钟完整版", F(30), GA(C_GOLD, a), tracking=6 * U)
     a = ease_out((t - 2.25) / 0.6)
     if a > 0.01:
-        draw_tracked(d, cx, 968 * U, "v1.7.1.3  ·  Windows 桌面端  ·  完整介绍", F(24), GA(C_MUTE, a), tracking=3 * U)
+        draw_tracked(d, cx, 968 * U, "v1.7.1.4  ·  Windows 桌面端  ·  完整介绍", F(24), GA(C_MUTE, a), tracking=3 * U)
     return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
 
@@ -719,7 +719,12 @@ def render_outro(t):
                      rgba(C_GOLD, a), tracking=1 * U)
     a = ease_out((t - 1.75) / 0.6)
     if a > 0.01:
-        draw_tracked(d, cx, 800 * U, "v1.7.1.3  ·  2026-12  ·  3 分钟完整版", F(26), rgba(C_MUTE, a), tracking=3 * U)
+        draw_tracked(d, cx, 808 * U, "v1.7.1.4  ·  2026-12  ·  3 分钟完整版", F(26), rgba(C_MUTE, a), tracking=3 * U)
+    # 更新节奏声明（金色，位于版本号下方）
+    a = ease_out((t - 2.05) / 0.6)
+    if a > 0.01:
+        draw_tracked(d, cx, 874 * U, "正常情况下只在周六 / 周日更新（北京时间）", F(30),
+                     rgba(C_GOLD, 0.94 * a), tracking=2 * U)
 
     fade = clamp((dur - t) / 1.3)
     if fade < 1.0:

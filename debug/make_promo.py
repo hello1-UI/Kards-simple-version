@@ -473,7 +473,7 @@ def render_title(t):
     # 底部版本号
     a = ease_out((t - 1.8) / 0.6)
     if a > 0.01:
-        draw_tracked(d, cx, 1012 * u, "v1.7.1.2  ·  Windows 桌面端", F(24), GA(C_MUTE, a), tracking=3 * u)
+        draw_tracked(d, cx, 1012 * u, "v1.7.1.4  ·  Windows 桌面端", F(24), GA(C_MUTE, a), tracking=3 * u)
     return frame, overlay
 
 
@@ -512,7 +512,12 @@ def render_outro(t):
                      rgba(C_GOLD, a), tracking=1 * u)
     a = ease_out((t - 1.5) / 0.6)
     if a > 0.01:
-        draw_tracked(d, cx, 770 * u, "v1.7.1.2  ·  2026-12", F(26), rgba(C_MUTE, a), tracking=3 * u)
+        draw_tracked(d, cx, 768 * u, "v1.7.1.4  ·  2026-12", F(26), rgba(C_MUTE, a), tracking=3 * u)
+    # 更新节奏声明（金色，位于版本号下方）
+    a = ease_out((t - 1.8) / 0.6)
+    if a > 0.01:
+        draw_tracked(d, cx, 834 * u, "正常情况下只在周六 / 周日更新（北京时间）", F(29),
+                     rgba(C_GOLD, 0.94 * a), tracking=2 * u)
 
     # 结尾整体黑场淡出
     fade = clamp((dur - t) / 1.1)

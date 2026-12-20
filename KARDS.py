@@ -3247,7 +3247,7 @@ class App(tk.Tk):
         win.role = "update"
         win.title(i18n.t("update_title"))
         win.configure(bg=BG)
-        fit_geometry(win, "440x400")
+        fit_geometry(win, "440x444")
         win.transient(self)
         win.protocol("WM_DELETE_WINDOW", lambda: self._close_update_dialog())
 
@@ -3265,6 +3265,11 @@ class App(tk.Tk):
         verify_lbl = tk.Label(win, text="", bg=BG, fg=DIM, font=FONT_S,
                               wraplength=390, justify="left")
         verify_lbl.pack(padx=16)
+
+        # 更新节奏声明：常驻一行，三语随界面语言切换（正常情况下只在周末发版）
+        tk.Label(win, text=i18n.t("update_cadence"), bg=PANEL_ALT, fg=GOLD,
+                 font=FONT_S, wraplength=386, justify="center").pack(
+                     padx=16, pady=(6, 0), fill="x")
 
         bar_holder = tk.Frame(win, bg=BG)
         bar_holder.pack(fill="x", padx=16)
