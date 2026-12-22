@@ -337,6 +337,10 @@ LANGS = {
         "kw_group_term": "规则术语",
         "kw_group_planned": "原版词条（本作暂未实装，供查阅规则）",
         "kw_close": "知道了",
+        "kw_search_ph": "搜索关键词或说明…",
+        "kw_count": "共 {total} 条",
+        "kw_count_filtered": "显示 {shown} / {total} 条",
+        "kw_empty": "没有找到匹配的词条，换个关键词试试",
         "btn_quit": "🚪 退出游戏",
         "help_title": "操作说明",
         "help_text": (
@@ -349,7 +353,7 @@ LANGS = {
             "· 空军（战斗机/轰炸机）与炮兵可攻击任意阵线的敌人，不必上前线\n"
             "· 炮兵/轰炸机无视[警卫]；[拦截]：敌方有战斗机时，轰炸机必须优先打战斗机（不能打其它单位或总部）\n"
             "· 打单位吃反击，但轰炸机/炮兵远程攻击与[冲击]免反击（[冲击]攻击后消耗）\n"
-            "· 卡牌上不认识的关键词 → 设置里的「🔑 关键词说明」\n"
+            "· 卡牌上不认识的关键词 → 设置里的「🔑 关键词说明」，说明窗可搜索；对局中按 F1 随时可查\n"
             "· 联机：⚔ 战斗 → 服务器模式（填服务器地址）或局域网直连"),
         "quit_title": "退出游戏",
         "quit_confirm": "确定退出 KARDS 吗？",
@@ -997,6 +1001,10 @@ LANGS = {
         "kw_group_term": "Rules glossary",
         "kw_group_planned": "Original KARDS keywords (not yet implemented here — for reference)",
         "kw_close": "Got it",
+        "kw_search_ph": "Search keywords or descriptions…",
+        "kw_count": "{total} entries",
+        "kw_count_filtered": "Showing {shown} of {total}",
+        "kw_empty": "No matching entries — try another keyword",
         "btn_quit": "🚪 Quit",
         "help_title": "How to Play",
         "help_text": (
@@ -1009,7 +1017,7 @@ LANGS = {
             "· Air (fighters/bombers) & artillery can attack targets in any line — no need to reach the frontline\n"
             "· Artillery & bombers ignore Guard; [Intercept]: while any enemy fighter is alive, bombers must target a fighter first (no other units or HQ)\n"
             "· Attacking a unit draws counterattack fire, except bombers/artillery and [Charge] (Charge is consumed after attacking)\n"
-            "· Don't know a keyword on a card? Settings -> '🔑 Keywords'\n"
+            "· Don't know a keyword on a card? Settings -> '🔑 Keywords' (searchable), or press F1 anytime in a match\n"
             "· Online: Battle -> server mode (enter server address) or direct LAN"),
         "quit_title": "Quit",
         "quit_confirm": "Quit KARDS?",
@@ -1653,6 +1661,10 @@ LANGS = {
         "kw_group_term": "ルール用語",
         "kw_group_planned": "オリジナル KARDS のキーワード（本作では未実装・参考用）",
         "kw_close": "閉じる",
+        "kw_search_ph": "キーワードや説明を検索…",
+        "kw_count": "全 {total} 件",
+        "kw_count_filtered": "{shown} / {total} 件を表示",
+        "kw_empty": "一致する項目がありません。別のキーワードをお試しください",
         "btn_quit": "🚪 終了",
         "help_title": "操作説明",
         "help_text": (
@@ -1665,7 +1677,7 @@ LANGS = {
             "· 空軍（戦闘機・爆撃機）と砲兵は任意の戦線を攻撃できる（前線に出る必要なし）\n"
             "· 砲兵・爆撃機は護衛を無視；[迎撃]：敵戦闘機が生存中は爆撃機は戦闘機を優先攻撃（他のユニット・本部は不可）\n"
             "・ユニットへの攻撃は反撃を受けるが、爆撃機・砲兵の遠距離攻撃と[突撃]は免除（[突撃]は攻撃後消費）\n"
-            "· カードの用語が分からない → 設定の「🔑 キーワード説明」\n"
+            "· カードの用語が分からない → 設定の「🔑 キーワード説明」（検索可）、対戦中は F1 でいつでも表示\n"
             "· オンライン：バトル → サーバーモード（アドレス入力）または LAN 直結"),
         "quit_title": "終了",
         "quit_confirm": "KARDS を終了しますか？",

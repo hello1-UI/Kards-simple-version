@@ -3985,18 +3985,35 @@ class App(tk.Tk):
         self.destroy()
 
     def open_keyword_guide(self):
-        """关键词说明：分组列出全部关键词与规则术语，可滚动。"""
+        """关键词说明：分组列出全部关键词与规则术语，可滚动、可搜索。"""
         win = tk.Toplevel(self)
         win.role = "keyword_guide"          # 便于查找/测试定位本类窗口
         win.title(i18n.t("kw_title"))
         win.configure(bg=BG)
-        fit_geometry(win, "620x660")
-        win.minsize(520, 420)
+        fit_geometry(win, "640x700")
+        win.minsize(540, 440)
         win.transient(self)
         tk.Label(win, text=i18n.t("kw_title"), bg=BG, fg=TEXT,
                  font=FONT_XL).pack(pady=(16, 4))
         tk.Label(win, text=i18n.t("kw_sub"), bg=BG, fg=DIM,
-                 font=FONT_S).pack(pady=(0, 10))
+                 font=FONT_S).pack(pady=(0, 8))
+
+        # ---- 搜索条：按名称 / 说明实时过滤，空分组自动隐藏 ----
+        groups = core.keyword_guide(i18n.get_lang())
+        n_total = sum(len(rows) for _k, rows in groups)
+        srow = tk.Frame(win, bg=PANEL)
+        srow.pack(fill="x", padx=16, pady=(0, 4))
+        qvar = tk.StringVar(value="")
+        ent = tk.Entry(srow, textvariable=qvar, bg=PANEL, fg=TEXT,
+                       insertbackground=TEXT, relief="flat", font=FONT_S,
+                       highlightthickness=0)
+        ent.pack(side="left", fill="x", expand=True, padx=(10, 6), pady=7)
+        hint = tk.Label(srow, text=i18n.t("kw_search_ph"), bg=PANEL, fg=MUTE,
+                        font=FONT_S)
+        hint.pack(side="right", padx=(0, 10))
+        cnt = tk.Label(win, text=i18n.t("kw_count").format(total=n_total),
+                       bg=BG, fg=DIM, font=FONT_S, anchor="w")
+        cnt.pack(fill="x", padx=20, pady=(0, 6))
 
         # ---- 可滚动区域 ----
         outer = tk.Frame(win, bg=BG)
@@ -4016,24 +4033,45 @@ class App(tk.Tk):
         cw = canvas.create_window((0, 0), window=inner, anchor="nw")
         canvas.bind("<Configure>", _fit)
 
-        lang = i18n.get_lang()
-        for gkey, rows in core.keyword_guide(lang):
-            # 「未实装」分组用暗金色 + 分隔线区分，避免玩家误以为卡池里有这些词
-            planned = (gkey == "kw_group_planned")
-            if planned:
-                tk.Frame(inner, bg=BORDER, height=1).pack(fill="x", pady=(18, 0))
-            tk.Label(inner, text=i18n.t(gkey), bg=BG,
-                     fg=MUTE if planned else GOLD,
-                     font=FONT_B, anchor="w").pack(fill="x", pady=(12, 4))
-            for name, desc in rows:
-                row = tk.Frame(inner, bg=PANEL if not planned else BG_ALT)
-                row.pack(fill="x", pady=1)
-                tk.Label(row, text=name, bg=row["bg"], fg=DIM if planned else TEXT,
-                         font=FONT_B, width=12, anchor="w",
-                         padx=8, pady=4).pack(side="left")
-                tk.Label(row, text=desc, bg=row["bg"], fg=DIM, font=FONT_S,
-                         anchor="w", justify="left", wraplength=430,
-                         padx=4, pady=4).pack(side="left", fill="x", expand=True)
+        def build_rows(*_a):
+            """（重）建列表：只渲染与搜索词匹配的条目；分组无结果则不显示。"""
+            for ch in inner.winfo_children():
+                ch.destroy()
+            q = qvar.get().strip().lower()
+            shown = 0
+            for gkey, rows in groups:
+                vis = [(n, d) for n, d in rows
+                       if not q or q in n.lower() or q in d.lower()]
+                if not vis:
+                    continue
+                tk.Label(inner, text=i18n.t(gkey), bg=BG, fg=GOLD,
+                         font=FONT_B, anchor="w").pack(fill="x", pady=(12, 4))
+                for name, desc in vis:
+                    row = tk.Frame(inner, bg=PANEL)
+                    row.pack(fill="x", pady=1)
+                    tk.Label(row, text=name, bg=PANEL, fg=TEXT,
+                             font=FONT_B, width=12, anchor="w",
+                             padx=8, pady=4).pack(side="left")
+                    tk.Label(row, text=desc, bg=PANEL, fg=DIM, font=FONT_S,
+                             anchor="w", justify="left", wraplength=430,
+                             padx=4, pady=4).pack(side="left", fill="x", expand=True)
+                    shown += 1
+            if shown == 0:
+                tk.Label(inner, text=i18n.t("kw_empty"), bg=BG, fg=MUTE,
+                         font=FONT_S).pack(pady=30)
+            if q:
+                cnt.config(text=i18n.t("kw_count_filtered").format(shown=shown,
+                                                                  total=n_total))
+                if hint.winfo_manager():
+                    hint.pack_forget()
+            else:
+                cnt.config(text=i18n.t("kw_count").format(total=n_total))
+                if not hint.winfo_manager():
+                    hint.pack(side="right", padx=(0, 10))
+            canvas.yview_moveto(0.0)
+
+        qvar.trace_add("write", build_rows)
+        build_rows()
 
         tk.Button(win, text=i18n.t("kw_close"), bg=PRIMARY, fg=TEXT,
                   font=FONT_B, bd=0, padx=20, pady=8, cursor="hand2",
@@ -4044,6 +4082,7 @@ class App(tk.Tk):
             canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
         canvas.bind_all("<MouseWheel>", on_wheel)
         win.bind("<Destroy>", lambda e: canvas.unbind_all("<MouseWheel>"))
+        win.bind("<Escape>", lambda e: win.destroy())
         return win
 
     def _lang_buttons(self, win, on_change):

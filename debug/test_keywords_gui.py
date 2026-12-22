@@ -154,6 +154,21 @@ def buttons_of(w):
     return out
 
 
+def find_entry(w):
+    """递归找到窗口里的第一个 Entry（关键词说明窗的搜索框）"""
+    try:
+        kids = w.winfo_children()
+    except tk.TclError:
+        return None
+    for c in kids:
+        if isinstance(c, tk.Entry):
+            return c
+        r = find_entry(c)
+        if r is not None:
+            return r
+    return None
+
+
 def open_guide_and_get(app):
     """打开关键词说明窗并返回它（用 role 标记定位，避免计数受残留窗口干扰）"""
     app.open_keyword_guide()
@@ -203,28 +218,58 @@ def main():
     if kw is None:
         check("渲染出的 Label 数量合理", False, "窗口未找到")
     else:
-        # 窗口渲染 = 标题+副标题(2) + 每组标题(1) + 每条目(名称+说明)(2)；
-        # 条目数随词条增删浮动（38→36：疲劳并入士气伤害），按引擎当前值断言
+        # 窗口渲染 = 标题+副标题(2) + 搜索框提示(1) + 条目计数(1)
+        #           + 每组标题(1) + 每条目(名称+说明)(2)
         groups = gui.core.keyword_guide("zh")
         total_rows = sum(len(rows) for _, rows in groups)
-        expect = 2 + len(groups) + total_rows * 2
+        expect = 4 + len(groups) + total_rows * 2
         check("渲染出的 Label 数量合理", count_labels(kw) == expect,
               f"实际 {count_labels(kw)} / 期望 {expect}")
         found = labels_of(kw)
         check("含分组标题「单位关键词」", "单位关键词" in found)
         check("含分组标题「触发类关键词」", "触发类关键词" in found)
         check("含分组标题「规则术语」", "规则术语" in found)
-        check("含分组标题「原版词条…未实装」",
-              any("未实装" in t for t in found))
+        check("不再出现「未实装」分组",
+              not any("未实装" in t for t in found), [t for t in found if "未实装" in t])
         check("含关键词「闪击」", "闪击" in found)
         check("含关键词「亡计」", "亡计" in found)
         check("含术语「前线」", "前线" in found)
-        check("含未实装词条「烟幕」", "烟幕" in found)
-        check("含未实装词条「士气伤害」", "士气伤害" in found)
+        check("含新实装关键词「特殊词条」", "特殊词条" in found)
+        check("含条目计数「共 34 条」", f"共 {total_rows} 条" in found, list(found)[:6])
+        check("含搜索框占位提示", "搜索关键词或说明…" in found)
         # 关闭按钮挂在窗口根上，不在滚动区 Frame 里
         win_texts = list(found) + buttons_of(kw)
         check("含关闭按钮文案", any("知道了" in t for t in win_texts),
               buttons_of(kw))
+
+        # ---- 搜索过滤：只保留匹配行，计数切换为「显示 x / y 条」----
+        ent = find_entry(kw)
+        check("说明窗有搜索输入框", ent is not None)
+        if ent is not None:
+            def _search(q):
+                ent.delete(0, "end")
+                if q:
+                    ent.insert(0, q)
+                pump(app, 3)
+            _search("特殊词条")
+            hits = sum(1 for _k, rows in groups for n, d in rows
+                       if "特殊词条" in n or "特殊词条" in d)
+            found_q = labels_of(kw)
+            check("搜索「特殊词条」只留下匹配行",
+                  "特殊词条" in found_q and "闪击" not in found_q, hits)
+            check("搜索后计数切换为「显示」",
+                  any(t.startswith("显示 ") and "条" in t for t in found_q),
+                  [t for t in found_q if "条" in t])
+            check("搜索后隐藏分组里无结果的部分",
+                  "规则术语" not in found_q, list(found_q)[:8])
+            _search("zzz不存在的关键词")
+            found_z = labels_of(kw)
+            check("无结果时给出空态提示", "没有找到匹配的词条，换个关键词试试" in found_z,
+                  list(found_z)[:8])
+            check("无结果时不渲染分组标题", "单位关键词" not in found_z)
+            _search("")
+            check("清空搜索恢复全部条目", count_labels(kw) == expect,
+                  f"实际 {count_labels(kw)} / 期望 {expect}")
         kw.destroy()
     pump(app)
 

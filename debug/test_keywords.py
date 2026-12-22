@@ -43,11 +43,10 @@ def main():
 
     print("2. keyword_guide 结构")
     g = core.keyword_guide("zh")
-    check("返回 4 个分组", len(g) == 4, len(g))
+    check("返回 3 个分组（未实装组已消失）", len(g) == 3, len(g))
     keys = [k for k, _ in g]
     check("分组 key 正确",
-          keys == ["kw_group_unit", "kw_group_trigger", "kw_group_term",
-                   "kw_group_planned"], keys)
+          keys == ["kw_group_unit", "kw_group_trigger", "kw_group_term"], keys)
     total = 0
     for k, rows in g:
         check(f"{k} 非空", len(rows) > 0, len(rows))
@@ -55,19 +54,16 @@ def main():
         check(f"{k} 每项都有名称和说明", not bad, bad)
         total += len(rows)
     allnames = [n for _k, rows in g for n, _d in rows]
-    check("条目总数合理（36）", total == 36, total)
+    check("条目总数合理（34）", total == 34, total)
 
-    print("2b. 词条覆盖面（实装组 + 未实装组）")
-    planned = dict(g)["kw_group_planned"]
-    pnames = [n for n, _d in planned]
+    print("2b. 词条覆盖面（全部实装）")
     check("含「烟幕」（已实装）", "烟幕" in allnames)
-    check("含「重甲X」并说明本作叫装甲", "装甲" in core.kw_desc("重甲X", "zh"))
+    check("「装甲」说明注明即原版重甲", "重甲" in core.kw_desc("装甲", "zh"))
     check("含「士气伤害」（规则术语）", "士气伤害" in allnames)
     check("含「老兵」（已实装）", "老兵" in allnames)
-    # 未实装词条不能混进「已实装」分组
-    impl = [n for k, rows in g if k != "kw_group_planned" for n, _d in rows]
-    overlap = [n for n in pnames if n in impl]
-    check("未实装词条不与已实装词条重名", not overlap, overlap)
+    check("含「特殊词条」（已实装）", "特殊词条" in allnames)
+    check("原版未实装清单已清空", not core.KEYWORD_PLANNED, core.KEYWORD_PLANNED)
+    check("未实装分组不再输出", "kw_group_planned" not in keys, keys)
 
     print("3. 三语言译文")
     for lang in ("en", "ja"):
@@ -94,7 +90,8 @@ def main():
     print("4. i18n 键完整性")
     for key in ("btn_keywords", "kw_title", "kw_sub", "kw_group_unit",
                 "kw_group_trigger", "kw_group_term", "kw_group_planned",
-                "kw_close"):
+                "kw_close", "kw_search_ph", "kw_count", "kw_count_filtered",
+                "kw_empty"):
         vals = [i18n.LANGS[c].get(key) for c in ("zh", "en", "ja")]
         check(f"{key} 三语言都有", all(v for v in vals), vals)
 

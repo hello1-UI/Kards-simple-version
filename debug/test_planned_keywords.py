@@ -160,16 +160,49 @@ check("流亡卡不可用于非流亡国（苏联）",
 deck_uk = E.build_deck("英国", db)
 ok_uk, msg_uk = E.validate_deck(deck_uk, "英国", db)
 check("英国推荐卡组合法", ok_uk, msg_uk)
-# 用流亡卡替换一张英国卡，校验应通过
+# 用流亡卡替换一张英国卡组里的盟国卡（不改变盟国数量，避免随机卡组顶到盟国上限）
 deck_test = list(deck_uk)
-deck_test[0] = exile
+_ally_i = next((i for i, c in enumerate(deck_test) if c.nation in E.ALLY_NATIONS), 0)
+deck_test[_ally_i] = exile
 ok2, msg2 = E.validate_deck(deck_test, "英国", db)
 check("英国卡组可带流亡卡", ok2, msg2)
-# 德国卡组带流亡卡应被拒
+# 德国卡组带流亡卡应被拒（同样替换一张盟国卡，排除盟国上限的干扰）
 deck_de = E.build_deck("德国", db)
-deck_de[0] = exile
+_d_ally_i = next((i for i, c in enumerate(deck_de) if c.nation in E.ALLY_NATIONS), 0)
+deck_de[_d_ally_i] = exile
 ok3, msg3 = E.validate_deck(deck_de, "德国", db)
 check("德国卡组不能带波兰流亡军团", not ok3, msg3)
+
+# ---- 6. 特殊词条 ----
+g, db = new_game()
+me, foe = g.players
+chi = place(g, db["九七式坦克"], me, "后方", 1)      # traits={"inf_aura": True}
+check("九七式坦克带[特殊词条]",
+      chi.has_special and "特殊词条" in chi.display_keywords(), chi.display_keywords())
+plain = E.Unit(db["四号坦克"], me)
+check("普通单位不带[特殊词条]",
+      (not plain.has_special) and "特殊词条" not in plain.display_keywords())
+check("统帅堂装甲掷弹兵师也带[特殊词条]",
+      E.Unit(db["统帅堂装甲掷弹兵师"], me).has_special)
+inf_card = next(c for c in db.values()
+                if c.kind == "unit" and c.nation == "日本" and c.unit_type == "步兵"
+                and not c.keywords and not c.traits and c.cost <= 3)
+me.kredits = 12
+me.hand.append(inf_card)
+quiet(g.play_card, me, len(me.hand) - 1)
+first = [u for u in me.board if u.card is inf_card][0]
+check("[特殊词条]光环生效（友方步兵部署 +1 攻）",
+      first.attack == inf_card.attack + 1, f"{first.attack} vs {inf_card.attack}")
+quiet(g.suppress_unit, chi)
+check("被[抑制]后失去[特殊词条]",
+      (not chi.has_special) and "特殊词条" not in chi.display_keywords(),
+      chi.display_keywords())
+me.kredits = 12
+me.hand.append(inf_card)
+quiet(g.play_card, me, len(me.hand) - 1)
+second = [u for u in me.board if u.card is inf_card][1]
+check("被[抑制]后光环失效（不再 +1 攻）",
+      second.attack == inf_card.attack, f"{second.attack} vs {inf_card.attack}")
 
 print(f"==== 原版关键词实装回归: {ok} 通过 / {len(bad)} 失败 ====")
 for b in bad:

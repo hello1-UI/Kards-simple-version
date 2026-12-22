@@ -87,14 +87,19 @@ AI_CONCEDE_RATIO = 3.0     # 对方场面强度 ≥ 我方此倍数才算被碾�
 AI_CONCEDE_DECK_LEFT = 3   # 牌库剩余 ≤ 此值才算"资源枯竭"
 AI_CONCEDE_IGNORE_HAND = False  # True=忽略"手里还攒着牌"这一保留条件
 
+# [特殊词条]：在场时持续生效的被动能力所对应的 traits 标记。
+# 这些能力直接读取 traits，被[抑制]清空 traits 后自然失效。
+# ⚠ 以后新增「在场持续生效」的被动效果时，把它的 trait 名加到这里。
+SPECIAL_TRAITS = ("inf_aura", "deploy_kredits4")
+
 MAIN_NATIONS = ["德国", "苏联", "美国", "英国", "日本"]
 ALLY_NATIONS = ["意大利", "法国", "芬兰", "波兰", "澳新军团"]
 
 KEYWORD_DESC = {
     "闪击": "部署当回合即可移动和攻击",
-    "装甲": "战斗伤害减少 1（指令等效果伤害不减）",
-    "装甲2": "战斗伤害减少 2（指令等效果伤害不减）",
-    "装甲3": "战斗伤害减少 3（指令等效果伤害不减）",
+    "装甲": "战斗伤害减少 1（指令等效果伤害不减）；即原版的[重甲]（可叠加为装甲2/装甲3）",
+    "装甲2": "战斗伤害减少 2（指令等效果伤害不减）；即原版的重甲2",
+    "装甲3": "战斗伤害减少 3（指令等效果伤害不减）；即原版的重甲3",
     "警卫": "保护相邻位置的单位；#0位警卫保护总部（炮兵/轰炸机无视警卫）",
     "冲击": "攻击单位免反击，攻击后消耗",
     "伏击": "被攻击时先出手打击攻击者；攻击者若阵亡则攻击无效",
@@ -111,6 +116,7 @@ KEYWORD_DESC = {
     "守护": "其两侧相邻位置的友方单位获得[被守护]",
     "被守护": "只能被炮兵、轰炸机攻击（由[守护]赋予）",
     "老兵": "满足条件后升级为老兵：攻击力与防御力重置为老兵值，并可能获得新词条",
+    "特殊词条": "该单位在场时持续生效的被动能力（光环、部署联动等）；被[抑制]后失效",
 }
 
 # 关键词速查表：给「关键词说明」界面用。
@@ -139,6 +145,7 @@ KEYWORD_GUIDE = [
     ("老兵", "满足条件后升级：攻防重置为老兵值，并可能获得新词条", "触发"),
     ("隐蔽", "部署后以卡背朝上，敌人不知道它是什么单位，且无法被指令影响；"
              "移动不会失去隐蔽，攻击或被攻击时揭示", "单位"),
+    ("特殊词条", "该单位在场时持续生效的被动能力（光环、部署联动等）；被[抑制]后失效", "单位"),
 ]
 
 # 兵种与规则术语速查（同样用于「关键词说明」界面）
@@ -167,12 +174,8 @@ TERM_GUIDE = [
 # 单独成组列出，让说明界面既是一份「机制参考」，也是一份「路线图」。
 # 每项 = (关键词, 原版规则说明)；界面归入独立的「未实装」分组。
 # ---------------------------------------------------------------------------
-KEYWORD_PLANNED = [
-    ("部署", "部署效果会在该单位被部署时触发。（本作以「部署：」文字效果实现）"),
-    ("重甲X", "受到的对战伤害 -X（X 为叠加层数，每张卡最多 3）；无法减免指令伤害。"
-              "本作对应关键词名为[装甲]/[装甲2]/[装甲3]。"),
-    ("特殊词条", "具有特殊词条的单位在场时即触发（特殊词条优先级高于手牌效果）。"),
-]
+KEYWORD_PLANNED = []      # v1.8.1.0 起全部原版关键词均已实装（特殊词条已并入上方）
+# 对照：原版「部署」在本作以「部署：」文字效果实现；原版「重甲X」对应本作的[装甲/装甲2/装甲3]。
 
 # 关键词/术语的多语言译文：key = 中文原名（也是 KEYWORD_DESC 的键），
 # value = {"en": ..., "ja": ...}。中文原文直接用列表里的第二项。
@@ -234,12 +237,13 @@ KEYWORD_DESC_I18N = {
              "ja": "毎ターン2回攻撃できる"},
     "伏击": {"en": "Strikes first when attacked; if the attacker dies, the attack is cancelled",
              "ja": "攻撃された時、先に反撃する。攻撃側が倒れれば攻撃は無効"},
-    "装甲": {"en": "Combat damage -1 (ability damage is not reduced)",
-             "ja": "戦闘ダメージ -1（効果ダメージは軽減しない）"},
-    "装甲2": {"en": "Combat damage -2 (ability damage is not reduced)",
-              "ja": "戦闘ダメージ -2（効果ダメージは軽減しない）"},
-    "装甲3": {"en": "Combat damage -3 (ability damage is not reduced)",
-              "ja": "戦闘ダメージ -3（効果ダメージは軽減しない）"},
+    "装甲": {"en": "Combat damage -1 (ability damage is not reduced); this is the original "
+                   "[Heavy Armor] (stacks as Armor 2/3)",
+             "ja": "戦闘ダメージ -1（効果ダメージは軽減しない）。原版の[重装甲]に相当（装甲2/3 で累積）"},
+    "装甲2": {"en": "Combat damage -2 (ability damage is not reduced); Heavy Armor 2 in the original",
+              "ja": "戦闘ダメージ -2（効果ダメージは軽減しない）。原版の重装甲2"},
+    "装甲3": {"en": "Combat damage -3 (ability damage is not reduced); Heavy Armor 3 in the original",
+              "ja": "戦闘ダメージ -3（効果ダメージは軽減しない）。原版の重装甲3"},
     "冲击": {"en": "Attacking a unit takes no counterattack; removed after attacking",
              "ja": "ユニット攻撃時に反撃を受けない。攻撃後に失われる"},
     "动员": {"en": "+1/+1 at the start of your turn; lost after it takes damage (the bonus stays)",
@@ -341,9 +345,10 @@ KEYWORD_DESC_I18N = {
     "老兵": {"en": "Upgrades to a veteran once a condition is met, resetting its "
                    "attack and defense.",
              "ja": "条件を満たすと古参兵に昇格し、攻撃力と防御力がリセットされる。"},
-    "特殊词条": {"en": "Triggers while on the board (special keywords take priority "
-                     "over hand effects).",
-                 "ja": "戦場にある間発動する（特殊キーワードは手札効果より優先される）。"},
+    "特殊词条": {"en": "A passive ability that stays active while this unit is on the board "
+                     "(auras, deploy synergies...); disabled once the unit is suppressed.",
+                 "ja": "このユニットが戦場にある間ずっと有効な常時能力（オーラや配置連携など）。"
+                       "抑圧されると無効になる。"},
 }
 
 
@@ -385,10 +390,12 @@ def keyword_guide(lang="zh"):
                  for n, _d, cat in KEYWORD_GUIDE if cat == "触发"]
     term_rows = [(kw_label(n, lang), kw_desc(n, lang)) for n, _d in TERM_GUIDE]
     plan_rows = [(kw_label(n, lang), kw_desc(n, lang)) for n, _d in KEYWORD_PLANNED]
-    return [("kw_group_unit", unit_rows),
-            ("kw_group_trigger", trig_rows),
-            ("kw_group_term", term_rows),
-            ("kw_group_planned", plan_rows)]
+    groups = [("kw_group_unit", unit_rows),
+              ("kw_group_trigger", trig_rows),
+              ("kw_group_term", term_rows)]
+    if plan_rows:                      # 未实装分组：全部实装后自动消失
+        groups.append(("kw_group_planned", plan_rows))
+    return groups
 
 
 
@@ -577,6 +584,18 @@ class Unit:
 
     def has(self, kw):
         return False if self.suppressed else (kw in self.keywords)
+
+    @property
+    def has_special(self):
+        """[特殊词条]：身上带有在场持续生效的被动能力，且未被[抑制]"""
+        return (not self.suppressed) and any(self.traits.get(t) for t in SPECIAL_TRAITS)
+
+    def display_keywords(self):
+        """界面展示用的关键词列表：原关键词 + 按需补充的[特殊词条]"""
+        kws = list(self.keywords)
+        if self.has_special and "特殊词条" not in kws:
+            kws.append("特殊词条")
+        return kws
 
     @property
     def max_attacks(self):

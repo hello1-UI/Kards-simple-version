@@ -1717,7 +1717,7 @@ class PygameBoard:
         surf.blit(sf.render(sub, True, C(DIM)), (r.x + 8, r.y + 26))
         # 关键字（取每词首字，做成小徽章）
         x = r.x + 8
-        for kw in u.keywords:
+        for kw in (u.display_keywords() if hasattr(u, "display_keywords") else u.keywords):
             ch = kw[:1]
             wch = font(11).size(ch)[0] + 8
             rr(surf, (x, r.y + 44, wch, 16), C("#3a4150"), radius=3)
@@ -2154,8 +2154,10 @@ class PygameBoard:
             else:
                 lines.append((u.name, TEXT, True))
                 lines.append((f"{card.nation} · {u.unit_type} · 当前 {u.attack}/{u.defense}", DIM, False))
-                if u.keywords:
-                    lines.append((kw_text(u.keywords), GOLD, False))
+                dkws = (u.display_keywords() if hasattr(u, "display_keywords")
+                        else u.keywords)
+                if dkws:
+                    lines.append((kw_text(dkws), GOLD, False))
                 if getattr(u, "suppressed", False):
                     lines.append(("已[抑制]：失去关键词与加成", "#ffb454", False))
         if not lines:
