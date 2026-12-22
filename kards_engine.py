@@ -33,6 +33,7 @@ KARDS 简化版 —— 二战卡牌对战游戏
     python kards.py --demo   # AI vs AI 自动演示
 """
 
+import atexit
 import copy
 import os
 import random
@@ -136,6 +137,8 @@ KEYWORD_GUIDE = [
     ("守护", "其两侧相邻位置的友方单位获得[被守护]", "单位"),
     ("被守护", "只能被炮兵、轰炸机攻击（由[守护]赋予）", "单位"),
     ("老兵", "满足条件后升级：攻防重置为老兵值，并可能获得新词条", "触发"),
+    ("隐蔽", "部署后以卡背朝上，敌人不知道它是什么单位，且无法被指令影响；"
+             "移动不会失去隐蔽，攻击或被攻击时揭示", "单位"),
 ]
 
 # 兵种与规则术语速查（同样用于「关键词说明」界面）
@@ -152,6 +155,11 @@ TERM_GUIDE = [
     ("指挥点", "打牌用的资源。开局指挥点槽为 0，我方每回合开始 +1 槽（涨到 12），"
                "随后指挥点回满为槽数；槽的绝对上限 24。"),
     ("士气伤害", "牌库抽空、打出[协力]卡而回合开始时无同国友军等触发：第1次1点，第2次2点，以此类推。"),
+    ("抑制", "被抑制的单位失去所有词条、关键字与加成效果，并重置攻击力、防御值与行动花费"),
+    ("控制", "获得目标单位的控制权：若它是前线的唯一单位则保持原位，否则加入新控制者的支援阵线；"
+             "新控制者可随意调度，但单位的所有者不变"),
+    ("情报X", "使对手手中 X 张牌变为明牌（X 为后缀数字，每张卡最多 3）"),
+    ("流亡", "流亡卡牌可用于其家乡国家与流亡所属国家（每张流亡卡的所属国都是指定好的）"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -163,14 +171,6 @@ KEYWORD_PLANNED = [
     ("部署", "部署效果会在该单位被部署时触发。（本作以「部署：」文字效果实现）"),
     ("重甲X", "受到的对战伤害 -X（X 为叠加层数，每张卡最多 3）；无法减免指令伤害。"
               "本作对应关键词名为[装甲]/[装甲2]/[装甲3]。"),
-    ("隐蔽", "部署后以卡背朝上，敌人不知道它是什么单位，且无法被指令影响；"
-             "移动不会失去隐蔽，攻击或被攻击时揭示。"),
-    ("流亡", "流亡卡牌可用于其家乡国家与流亡所属国家（每张流亡卡的所属国都是指定好的，"
-             "一般以波兰为主）。"),
-    ("控制", "获得目标单位的控制权：若它是前线的唯一单位则保持原位，否则加入新控制者的支援阵线；"
-             "新控制者可随意调度，但单位的所有者不变。"),
-    ("情报X", "使对手手中 X 张牌变为明牌（X 为后缀数字，每张卡最多 3）。"),
-    ("抑制", "被抑制的单位失去所有词条、关键字与加成效果，并重置攻击力、防御值与行动花费。"),
     ("特殊词条", "具有特殊词条的单位在场时即触发（特殊词条优先级高于手牌效果）。"),
 ]
 
@@ -442,7 +442,7 @@ class UnitCard:
     kind = "unit"
 
     def __init__(self, name, nation, cost, attack, defense, keywords=None, unit_type="步兵",
-                 traits=None, rarity=None, operate=0):
+                 traits=None, rarity=None, operate=0, exile=None):
         self.name = name
         self.nation = nation
         self.cost = cost
@@ -453,25 +453,28 @@ class UnitCard:
         self.traits = traits or {}      # 原版效果标记（部署/亡计/双倍伤害等）
         self.rarity = rarity or auto_rarity(cost, keywords)
         self.operate = int(operate)     # 行动费：每次攻击额外消耗的指挥点（原版机制）
+        self.exile = exile              # [流亡]：该卡还可用于指定国家
 
 
 class OrderCard:
     kind = "order"
 
-    def __init__(self, name, nation, cost, effect, desc, rarity=None):
+    def __init__(self, name, nation, cost, effect, desc, rarity=None, exile=None):
         self.name = name
         self.nation = nation
         self.cost = cost
         self.effect = effect  # callable(game, caster)
         self.desc = desc
         self.rarity = rarity or auto_rarity(cost)
+        self.exile = exile
 
 
 class CounterCard:
     """反制卡：暗置在反制区，满足条件时自动触发"""
     kind = "counter"
 
-    def __init__(self, name, nation, cost, trigger, desc, effect=None, rarity=None):
+    def __init__(self, name, nation, cost, trigger, desc, effect=None, rarity=None,
+                 exile=None):
         self.name = name
         self.nation = nation
         self.cost = cost
@@ -479,6 +482,7 @@ class CounterCard:
         self.desc = desc
         self.effect = effect    # 自定义触发效果 callable(game, owner)；None 走默认（消灭攻击者）
         self.rarity = rarity or auto_rarity(cost)
+        self.exile = exile
 
     def matches(self, event, ctx):
         if self.trigger == "attack_tank":
@@ -552,6 +556,8 @@ class Unit:
         self.mob = 0                # [动员]已累积的加成值（受伤后清零，但攻防不回退）
         self.fresh_deploy = False   # 本回合刚部署（无[闪击]不能立即移动/攻击）
         self.operate = int(getattr(card, "operate", 0))  # 行动费：每次攻击消耗
+        self.hidden = "隐蔽" in self.keywords            # [隐蔽]：部署后卡背朝上
+        self.suppressed = False                         # [抑制]：失去词条与加成
         self.dying_hq = int((getattr(card, "traits", None) or {}).get("dying_hq", 0))
         self.overflow_turn = False  # 本回合溢出伤害转移敌方总部（呜啦！）
         self.veteran = False        # [老兵]是否已升级
@@ -570,16 +576,18 @@ class Unit:
         return self.card.name
 
     def has(self, kw):
-        return kw in self.keywords
+        return False if self.suppressed else (kw in self.keywords)
 
     @property
     def max_attacks(self):
-        """[奋战]每回合可攻击两次"""
-        return 2 if "奋战" in self.keywords else 1
+        """[奋战]每回合可攻击两次；[抑制]后重置为一次"""
+        return 1 if self.suppressed else (2 if "奋战" in self.keywords else 1)
 
     @property
     def armor(self):
         """战斗伤害减免（仅战斗，效果伤害不减免）：装甲=1 / 装甲2=2 / 装甲3=3"""
+        if self.suppressed:
+            return 0
         if "装甲3" in self.keywords:
             return 3
         if "装甲2" in self.keywords:
@@ -673,8 +681,7 @@ def effect_banzai(game, caster):
 
 def effect_naval_support(game, caster):
     """炮火准备: 对一个随机敌方单位造成 2 点伤害（无法选中"不可被指令指定"的单位）"""
-    targets = [u for u in game.opponent_of(caster).board
-               if u.defense > 0 and not u.traits.get("untargetable")]
+    targets = game._order_targets(caster)
     if targets:
         t = game.rng.choice(targets)
         game.log(f"  炮火准备命中 {t.name}，造成 2 点伤害！")
@@ -777,8 +784,7 @@ def effect_yamato(game, caster):
 def effect_bombing_raid(game, caster):
     """轰炸突袭: 对一个随机敌方目标 3 伤，其相邻目标 2 伤"""
     foe = game.opponent_of(caster)
-    live = [u for u in foe.board
-            if u.defense > 0 and not u.traits.get("untargetable")]
+    live = game._order_targets(caster, foe)
     if not live:
         game.log("  轰炸突袭：敌方总部受到 3 点伤害！")
         game.damage_hq(foe, 3)
@@ -814,9 +820,8 @@ def mk_deal_all(amount):
     """通用指令: 对所有敌方单位造成 X 点伤害"""
     def eff(game, caster):
         game.log(f"  火力覆盖：所有敌方单位受到 {amount} 点伤害！")
-        for u in list(game.opponent_of(caster).board):
-            if u.defense > 0:
-                game.damage_unit(u, amount)
+        for u in list(game._order_targets(caster)):
+            game.damage_unit(u, amount)
     return eff
 
 
@@ -868,8 +873,7 @@ def mk_destroy_random():
 
 def _destroy_pick(game, caster, filt, desc):
     foe = game.opponent_of(caster)
-    live = [u for u in foe.board
-            if u.defense > 0 and not u.traits.get("untargetable") and filt(u)]
+    live = [u for u in game._order_targets(caster, foe) if filt(u)]
     if live:
         t = max(live, key=lambda x: (x.attack, x.defense))
         game.log(f"  {desc}：{t.name} 被消灭！")
@@ -904,8 +908,7 @@ def effect_production(game, caster):
 
 def effect_demolition(game, caster):
     foe = game.opponent_of(caster)
-    live = [u for u in foe.board
-            if u.defense > 0 and not u.traits.get("order_immune")]
+    live = game._order_targets(caster, foe)
     if live:
         t = min(live, key=lambda u: (u.defense, u.attack))
         game.log(f"  [爆破] 对 {t.name} 造成 1 点伤害。")
@@ -917,6 +920,32 @@ def effect_demolition(game, caster):
 def effect_plan(game, caster):
     game.draw_cards(caster, 1)
     game.log("  [计划] 抽了一张牌。")
+
+
+def effect_suppress(game, caster):
+    """无线电干扰：抑制一个攻击力最高的敌方单位"""
+    live = game._order_targets(caster)
+    if not live:
+        game.log("  [无线电干扰] 没有可指定的敌方单位，效果落空。")
+        return
+    t = max(live, key=lambda u: (u.attack, u.defense))
+    game.suppress_unit(t)
+
+
+def effect_intel(game, caster):
+    """情报侦察：揭开对手 2 张手牌，抽 1 张牌"""
+    game.reveal_hand(game.opponent_of(caster), 2)
+    game.draw_cards(caster, 1)
+
+
+def effect_control(game, caster):
+    """策反行动：获得一个攻击力≤3的敌方单位的控制权"""
+    live = [u for u in game._order_targets(caster) if u.attack <= 3]
+    if not live:
+        game.log("  [策反行动] 没有符合条件的敌方单位，效果落空。")
+        return
+    t = max(live, key=lambda u: (u.attack, u.defense))
+    game.take_control(t, caster)
 
 
 NEUTRAL_ROUT = UnitCard("溃军", "中立", 1, 1, 1, [], "步兵", rarity="普通")
@@ -1167,6 +1196,20 @@ EXTRA_CARDS = [
             OrderCard("租借法案", "英国", 7, mk_draw(4), "抽 4 张牌", rarity="稀有"),
             OrderCard("冬季攻势", "苏联", 8, mk_deal_all(4), "对所有敌方单位造成 4 点伤害", rarity="传说"),
             OrderCard("俾斯麦号", "德国", 10, mk_deal_hq(7), "对敌方总部造成 7 点伤害", rarity="传说"),
+
+]
+# ---- 简化版扩展卡：实装原版关键词（隐蔽 / 抑制 / 控制 / 情报 / 流亡） ----
+EXTRA_CARDS += [
+    UnitCard("勃兰登堡部队", "德国", 3, 2, 3, ["隐蔽"], "步兵", rarity="稀有"),
+    OrderCard("无线电干扰", "德国", 2, effect_suppress,
+              "抑制一个攻击力最高的敌方单位：失去全部关键词与加成，攻防重置。",
+              rarity="稀有"),
+    OrderCard("策反行动", "苏联", 4, effect_control,
+              "获得一个攻击力≤3的敌方单位的控制权。", rarity="史诗"),
+    OrderCard("情报侦察", "英国", 1, effect_intel,
+              "揭开对手 2 张手牌，抽 1 张牌。", rarity="普通"),
+    UnitCard("波兰流亡军团", "波兰", 2, 2, 2, ["闪击"], "步兵",
+             exile="英国", rarity="普通"),
 ]
 
 # ---- 芬兰（盟国，冬季战争扩展）----------------------------------------------
@@ -1186,8 +1229,8 @@ FINLAND_CARDS = [
 ]
 
 
-def card_database():
-    """卡池：核心 61 张对齐原版 KARDS 数据（费用/攻防/关键词/效果/稀有度），
+def _build_card_database():
+    """构建卡池：核心 61 张对齐原版 KARDS 数据（费用/攻防/关键词/效果/稀有度），
     EXTRA_CARDS 为扩充卡（数据同样取自原版 CSV；效果用通用机制近似实现）。"""
     db = [
         # ---- 德国（主国）----
@@ -1324,12 +1367,45 @@ def card_database():
     return {c.name: c for c in db}
 
 
+# 卡池是纯静态数据，但 GUI / 组卡 / 测试会频繁调用 card_database()。
+# 缓存一次构建结果，对外返回浅拷贝：调用方改 dict 不会污染全局，
+# 卡对象本身仍按只读约定使用（与优化前行为一致）。
+_CARD_DB_CACHE = None
+
+
+def card_database():
+    """返回卡池的缓存副本（比每次重建 200+ 卡对象快一个数量级）"""
+    global _CARD_DB_CACHE
+    if _CARD_DB_CACHE is None:
+        _CARD_DB_CACHE = _build_card_database()
+    return dict(_CARD_DB_CACHE)
+
+
+def flush_game_log():
+    """把缓冲中的对局日志落盘（退出前 / 关键节点调用）"""
+    global _log_buffered, _log_last_flush
+    if _log_fh is not None:
+        try:
+            _log_fh.flush()
+            _log_buffered = 0
+            _log_last_flush = time.monotonic()
+        except OSError:
+            pass
+
+
 # ---------------------------------------------------------------- 卡组
 
+def card_usable_by(card, nation):
+    """[流亡]：流亡卡只可用于家乡国家与流亡所属国家；普通盟国卡仍全员可用"""
+    ex = getattr(card, "exile", None)
+    if ex:
+        return card.nation == nation or ex == nation
+    return card.nation == nation or card.nation in ALLY_NATIONS
+
+
 def allowed_cards(nation, db):
-    """组卡可用卡牌：主国本国卡 + 全部盟国卡"""
-    return sorted((c for c in db.values()
-                   if c.nation == nation or c.nation in ALLY_NATIONS),
+    """组卡可用卡牌：主国本国卡 + 全部盟国卡 + 流亡到该国的卡"""
+    return sorted((c for c in db.values() if card_usable_by(c, nation)),
                   key=lambda c: (c.cost, c.name))
 
 
@@ -1348,7 +1424,7 @@ def validate_deck(deck, nation, db):
         cap = max_copies(card)
         if n > cap:
             return False, f"[{name}] 是{card.rarity}卡，最多 {cap} 张（当前 {n} 张）"
-        if card.nation != nation and card.nation not in ALLY_NATIONS:
+        if not card_usable_by(card, nation):
             return False, f"[{name}] 不属于 {nation} 或盟国阵营"
         if card.nation in ALLY_NATIONS:
             ally_n += n
@@ -1425,6 +1501,8 @@ else:
     DATA_DIR = os.path.dirname(os.path.abspath(__file__))
 LOGS_DIR = os.path.join(DATA_DIR, "logs")
 _log_fh = None
+_log_buffered = 0
+_log_last_flush = 0.0
 
 
 def _game_log_file():
@@ -1436,13 +1514,25 @@ def _game_log_file():
 
 
 def write_game_log(msg):
-    """把一条对局日志写入 logs/log.log（带时间戳，静默失败不影响游戏）"""
+    """把一条对局日志写入 logs/log.log（带时间戳，静默失败不影响游戏）。
+
+    之前每条都 flush，AI 连续结算时磁盘 I/O 占引擎耗时约 1/4；
+    改为按条数 / 时间分段落盘，进程退出与每局开始时强制 flush。
+    """
+    global _log_buffered, _log_last_flush
     try:
         fh = _game_log_file()
         fh.write(f"[{time.strftime('%H:%M:%S')}] {msg}\n")
-        fh.flush()
+        _log_buffered += 1
+        if _log_buffered >= 16 or time.monotonic() - _log_last_flush >= 0.5:
+            fh.flush()
+            _log_buffered = 0
+            _log_last_flush = time.monotonic()
     except OSError:
         pass
+
+
+atexit.register(flush_game_log)
 
 
 def setup_error_log():
@@ -1691,6 +1781,7 @@ class Player:
         self.orders_played = 0  # 本回合已使用指令数（廓尔喀联动）
         self.ats_mark = 0       # 本土防卫军标记（1/2=标记方索引+1，0=无）
         self.once_turn = {}     # 一回合一次的触发标记：{tag: turn_num}
+        self.ai_policy = "smart"   # AI 决策策略："smart"（默认）或 "legacy"（旧基线）
 
     def alive_units(self):
         return [u for u in self.board if u.defense > 0]
@@ -1762,6 +1853,7 @@ class Game:
                              else random.randrange(2 ** 32))
         write_game_log(f"===== 新对局: {p1.name}({p1.nation}) vs "
                         f"{p2.name}({p2.nation}) =====")
+        flush_game_log()
 
     def log(self, msg):
         try:
@@ -1783,6 +1875,101 @@ class Game:
 
     def opponent_of(self, p):
         return self.players[1] if p is self.players[0] else self.players[0]
+
+    # ---------------- 原版关键词：隐蔽 / 抑制 / 控制 / 情报 / 流亡 ----------------
+    def _order_targets(self, caster, side=None):
+        """可被 caster（Player）指令影响的敌方单位：排除[隐蔽]与不可指定单位"""
+        if side is None:
+            side = self.opponent_of(caster)
+        return [u for u in side.board
+                if u.defense > 0
+                and not (u.hidden and u.owner is not caster)
+                and not u.traits.get("untargetable")
+                and not u.traits.get("order_immune")]
+
+    def reveal_unit(self, unit):
+        """[隐蔽]：攻击或被攻击时揭示"""
+        if unit.hidden:
+            unit.hidden = False
+            self.log(f"  {unit.name} 揭示[隐蔽]！")
+            self.emit({"type": "reveal", "unit": unit})
+
+    def suppress_unit(self, unit):
+        """[抑制]：失去所有词条、关键字与加成，重置攻防与行动费"""
+        if unit.suppressed:
+            return
+        perk = unit.owner.hq_card.perk
+        base_atk = unit.card.attack
+        if perk == "air_attack" and unit.card.unit_type in ("战斗机", "轰炸机"):
+            base_atk += 1
+        if perk == "inf_attack" and unit.card.unit_type == "步兵":
+            base_atk += 1
+        unit.suppressed = True
+        unit.keywords = []
+        unit.traits = {}
+        unit.attack = base_atk
+        unit.defense = unit.card.defense
+        unit.max_defense = unit.card.defense
+        unit.operate = int(getattr(unit.card, "operate", 0))
+        unit.can_attack = False
+        unit.moved = True
+        unit.fresh_deploy = True
+        unit.front_atk_active = False
+        unit.overflow_turn = False
+        unit.smoke_used = True
+        unit.hidden = False
+        self.log(f"  {unit.name} 被[抑制]：失去全部关键词与加成，攻防重置为 "
+                 f"{unit.attack}/{unit.defense}（⚡{unit.operate}）。")
+        self.emit({"type": "suppress", "unit": unit})
+
+    def take_control(self, unit, new_owner):
+        """[控制]：获得目标单位控制权；前线唯一单位留守，否则加入支援线"""
+        old = unit.owner
+        if old is new_owner or unit not in old.board:
+            return False
+        stay_front = (unit.position == "前线"
+                      and sum(1 for u in old.board if u.position == "前线") == 1)
+        rear = sum(1 for u in new_owner.board if u.position == "后方")
+        if not stay_front and (len(new_owner.board) >= BOARD_SIZE or rear >= REAR_SLOTS):
+            self.log(f"  {new_owner.name} 支援阵线已满，无法控制 {unit.name}！")
+            return False
+        if unit.position == "前线":
+            self._on_leave_frontline(unit)
+        old.board.remove(unit)
+        unit.owner = new_owner
+        if stay_front:
+            unit.position = "前线"
+            new_owner.board.append(unit)
+            self._on_arrive_frontline(unit)
+        else:
+            unit.position = "后方"
+            unit.slot = None
+            new_owner.board.append(unit)
+        unit.moved = True
+        unit.fresh_deploy = True
+        unit.can_attack = False
+        unit.attacks_made = 0
+        unit.hidden = False
+        self.log(f"  {new_owner.name} 控制了 {unit.name}（现位于{unit.position}）。")
+        self.emit({"type": "control", "unit": unit, "owner": new_owner})
+        return True
+
+    def reveal_hand(self, player, n=1):
+        """[情报X]：随机揭开对手手中 X 张牌（走对局 rng，联机可确定复现）"""
+        if not hasattr(self, "revealed_hand"):
+            self.revealed_hand = {p: set() for p in self.players}
+        revealed = []
+        pool = [c for c in player.hand if id(c) not in self.revealed_hand[player]]
+        for _ in range(min(n, len(pool))):
+            c = self.rng.choice(pool)
+            pool.remove(c)
+            self.revealed_hand[player].add(id(c))
+            revealed.append(c)
+        if revealed:
+            self.log(f"  [情报] 揭开了 {player.name} 的手牌："
+                     + "、".join(c.name for c in revealed))
+            self.emit({"type": "intel", "player": player, "cards": revealed})
+        return revealed
 
     # ---------------- 费用与研发 ----------------
     def get_cost(self, card, p):
@@ -1841,6 +2028,8 @@ class Game:
     # ---------------- 伤害结算 ----------------
     def damage_unit(self, unit, amount, source=None, combat=False):
         """combat=True 表示战斗伤害（攻击/反击/伏击），只有战斗伤害受[装甲]减免"""
+        if combat:
+            self.reveal_unit(unit)        # [隐蔽]：被攻击（含伏击/反击）即揭示
         if amount > 0:
             red = unit.armor if combat else 0
             if red:
@@ -2019,225 +2208,346 @@ class Game:
         return max(units, key=lambda u: (u.attack, u.defense)) if units else None
 
     def on_deploy(self, unit):
-        """结算从手牌打出单位时的"部署"效果（自动选目标）"""
+        """结算从手牌打出单位时的"部署"效果（自动选目标）。
+
+        29 个 deploy 标签各拆为 _deploy_<tag> 方法，按标签分派；
+        未知标签静默跳过（与原实现一致）。
+        """
         d = unit.traits.get("deploy")
         if not d:
             return
+        fn = getattr(self, f"_deploy_{d}", None)
+        if fn is not None:
+            fn(unit)
+
+    def _deploy_retreat(self, unit):
+        """四号坦克: [召集] 一个攻击力最高的前线敌方单位移到支援阵线"""
         p = unit.owner
         foe = self.opponent_of(p)
-        if d == "retreat":      # 四号坦克: [召集] 一个攻击力最高的前线敌方单位移到支援阵线
-            t = self._strongest([u for u in foe.board if u.position == "前线"])
-            if t:
-                self.keyword_move(t, "后方", source="召集")
-            else:
-                self.log("  [部署] 敌方没有前线单位，[召集] 效果落空。")
-        elif d == "rally_ally":   # [召集]友方：最危急（防御最低）的前线友方单位撤回支援阵线
-            cands = [u for u in p.board if u.position == "前线"]
-            t = min(cands, key=lambda u: (u.defense, u.attack)) if cands else None
-            if t:
-                self.keyword_move(t, "后方", source="召集")
-            else:
-                self.log("  [部署] 我方没有前线单位，[召集] 效果落空。")
-        elif d == "advance_ally":  # [进军]友方：攻击力最高的支援阵线友方单位调到前线
-            t = self._strongest([u for u in p.board if u.position == "后方"])
-            if t:
-                self.keyword_move(t, "前线", source="进军")
-            else:
-                self.log("  [部署] 我方没有支援阵线单位，[进军] 效果落空。")
-        elif d == "per_enemy":  # 第13步兵团: 每有一个敌方单位，+1/+1
-            n = len(foe.board)
-            if n:
-                unit.attack += n
-                unit.defense += n
-                unit.max_defense += n
-                self.log(f"  [部署] {unit.name} 因敌方 {n} 个单位获得 +{n}/+{n}（{unit.attack}/{unit.defense}）。")
-        elif d == "us_draw2":   # 谢尔曼: 前线有美军单位则抽 2 张牌
-            if any(u.position == "前线" and u.card.nation == "美国" for u in p.board):
-                self.draw_cards(p, 2)
-                self.log(f"  [部署] {unit.name}：前线有美军单位，抽了 2 张牌！")
-        elif d == "air4":       # P-51: 随机对一个敌方空军造成 4 点伤害
-            air = [u for u in foe.board if u.unit_type in ("战斗机", "轰炸机")]
-            if air:
-                t = self.rng.choice(air)
-                self.log(f"  [部署] {unit.name} 对 {t.name} 造成 4 点伤害！")
-                self.damage_unit(t, 4, source=unit)
-            else:
-                self.log("  [部署] 敌方没有空军单位。")
-        elif d == "nuke3":      # 蚊式: 对一个（攻击力最高的）敌方单位造成 3 点伤害
-            t = self._strongest([u for u in foe.board if u.defense > 0])
-            if t:
-                self.log(f"  [部署] {unit.name} 对 {t.name} 造成 3 点伤害！")
-                self.damage_unit(t, 3, source=unit)
-        elif d == "bomb1":      # 零战: 造成 1 点伤害（随机敌方单位，无则打总部）
-            live = [u for u in foe.board if u.defense > 0]
-            if live:
-                t = self.rng.choice(live)
-                self.log(f"  [部署] {unit.name} 对 {t.name} 造成 1 点伤害。")
-                self.damage_unit(t, 1, source=unit)
-            else:
-                self.log(f"  [部署] {unit.name} 对敌方总部造成 1 点伤害。")
-                self.damage_hq(foe, 1, source=unit)
-        elif d == "snipe2":     # 丛林渗透队: 消灭一个攻击力≤2 的（攻击力最高的）敌方单位
-            t = self._strongest([u for u in foe.board
-                                 if u.defense > 0 and u.attack <= 2])
-            if t:
-                self.log(f"  [部署] {unit.name} 偷袭并消灭了 {t.name}！")
-                self.destroy_unit(t)
-            else:
-                self.log("  [部署] 没有攻击力≤2 的敌方单位可供消灭。")
-        elif d == "gurkha":     # 廓尔喀: 本回合每使用过 1 个指令 +1 攻击
-            n = p.orders_played
-            if n:
-                unit.attack += n
-                self.log(f"  [部署] {unit.name} 因本回合使用过 {n} 个指令获得 +{n} 攻击（{unit.attack}）。")
-        elif d == "yokosuka":   # 横须贺: 每控制一个 0 费单位 +1/+1
-            n = sum(1 for u in p.board if u is not unit and u.card.cost == 0)
-            if n:
-                unit.attack += n
-                unit.defense += n
-                unit.max_defense += n
-                self.log(f"  [部署] {unit.name} 因 {n} 个 0 费单位获得 +{n}/+{n}（{unit.attack}/{unit.defense}）。")
-        elif d == "m1340":      # M13/40: 单位数多于对手→闪击+奋战，否则→警卫
-            if len(p.board) > len(foe.board):
-                unit.keywords += ["闪击", "奋战"]
-                unit.can_attack = True
-                self.log(f"  [部署] {unit.name} 获得了 [闪击] 和 [奋战]！")
-            else:
-                unit.keywords.append("警卫")
-                self.log(f"  [部署] {unit.name} 获得了 [警卫]。")
-        elif d == "foe_hand":   # 殖民步兵: 对手每有一张手牌 +1/+1
-            n = len(foe.hand)
-            if n:
-                unit.attack += n
-                unit.defense += n
-                unit.max_defense += n
-                self.log(f"  [部署] {unit.name} 因对手的 {n} 张手牌获得 +{n}/+{n}（{unit.attack}/{unit.defense}）。")
-        elif d == "draw1":      # 华沙守军(近似原版情报联动): 抽一张牌
-            self.draw_cards(p, 1)
-            self.log(f"  [部署] {unit.name} 抽了 1 张牌。")
-        elif d == "front_army_def":     # 第4先锋营: 前线所有友方陆军防御 +1
-            n = 0
-            for x in p.board:
-                if x.position == "前线" and x.unit_type in ("步兵", "坦克") and x.defense > 0:
-                    x.defense += 1
-                    x.max_defense += 1
-                    n += 1
-            self.log(f"  [部署] {unit.name}：前线 {n} 个友方陆军防御 +1。"
-                     if n else "  [部署] 前线没有友方陆军，效果落空。")
-        elif d == "self_advance":       # 第18步兵团: 部署：进军
-            self.keyword_move(unit, "前线", source="进军")
-        elif d == "ger_tank_minus":     # 第104装甲掷弹兵团: 有友方坦克则行动费 -1
-            if any(x.unit_type == "坦克" and x.defense > 0 for x in p.board):
-                unit.operate = max(0, unit.operate - 1)
-                self.log(f"  [部署] {unit.name}：有友方坦克，行动费 -1（⚡{unit.operate}）。")
-        elif d == "guard_if_blitz":     # 第1097: 有敌方闪击单位 → 守护 +2 防御
-            if any(x.has("闪击") for x in foe.board):
-                unit.keywords.append("守护")
-                unit.defense += 2
-                unit.max_defense += 2
-                self.log(f"  [部署] {unit.name}：敌方有闪击单位，获得[守护]与 +2 防御"
-                         f"（{unit.defense}）。")
-        elif d == "counter_develop":    # 第15侦察营: 开发一张德国反制（卡组→反制区）
-            cs = [c for c in p.deck if c.kind == "counter" and c.nation == "德国"]
-            if cs and len(p.counters) < COUNTER_SLOTS:
-                c = cs[0]
-                p.deck.remove(c)
-                p.counters.append(c)
-                self.log(f"  [部署] {unit.name}：开发反制 [ {c.name} ]！")
-            else:
-                self.log("  [部署] 卡组里没有可开发的德国反制（或反制区已满）。")
-        elif d == "counter_from_hand":  # 库尔马克侦察营: 手中反制免费布置到反制区
-            cs = [c for c in p.hand if c.kind == "counter"]
-            if cs and len(p.counters) < COUNTER_SLOTS:
-                c = cs[0]
-                p.hand.remove(c)
-                p.counters.append(c)
-                self.log(f"  [部署] {unit.name}：将手中的 [ {c.name} ] 激活布置到反制区！")
-            else:
-                self.log("  [部署] 手中没有反制（或反制区已满）。")
-        elif d == "deathmark":          # 第738猎兵团: 标记一个敌方单位，其被消灭时抽牌
-            t = self._strongest([x for x in foe.board if x.defense > 0])
-            if t:
-                t.traits["deathwatch_owner"] = p
-                self.log(f"  [部署] {unit.name} 标记 {t.name}：其被消灭时抽一张牌。")
-        elif d == "bounce_ally":        # 第74: 一个友方单位返回手牌，自身 +1/+1
-            others = [x for x in p.board if x is not unit]
-            if others:
-                t = min(others, key=lambda x: (x.attack, x.defense))
-                p.board.remove(t)
-                p.hand.append(t.card)
-                unit.attack += 1
-                unit.defense += 1
-                unit.max_defense += 1
-                self.log(f"  [部署] {unit.name}：{t.name} 返回手牌，自身 +1/+1"
-                         f"（{unit.attack}/{unit.defense}）。")
-            else:
-                self.log("  [部署] 没有其他友方单位，效果落空。")
-        elif d == "ally_minus_operate": # 第62步兵团: 一个友方单位行动费 -1
-            others = [x for x in p.board if x is not unit and x.operate > 0]
-            if others:
-                t = self._strongest(others)
-                t.operate -= 1
-                self.log(f"  [部署] {unit.name}：{t.name} 行动费 -1（⚡{t.operate}）。")
-            else:
-                self.log("  [部署] 没有可减费的友方单位。")
-        elif d == "unique_buff":        # 第989: 若是唯一友方单位 +2/+2
-            if not any(x is not unit for x in p.board):
-                unit.attack += 2
-                unit.defense += 2
-                unit.max_defense += 2
-                self.log(f"  [部署] {unit.name}：唯一友军，获得 +2/+2"
-                         f"（{unit.attack}/{unit.defense}）。")
-        elif d == "hq_hit_check":       # 第304: 本回合敌方总部受过伤则 +2/+2
-            if getattr(self, "hq_hit_turn", {}).get(foe) == self.turn_num:
-                unit.attack += 2
-                unit.defense += 2
-                unit.max_defense += 2
-                self.log(f"  [部署] {unit.name}：敌方总部本回合受过伤，+2/+2"
-                         f"（{unit.attack}/{unit.defense}）。")
-            else:
-                self.log("  [部署] 本回合敌方总部还未受伤，效果落空。")
-        elif d == "ally_tank_atk2":     # 第33: 所有友方坦克攻击 +2
-            n = 0
-            for x in p.board:
-                if x is not unit and x.unit_type == "坦克" and x.defense > 0:
-                    x.attack += 2
-                    n += 1
-            self.log(f"  [部署] {unit.name}：{n} 个友方坦克攻击 +2。"
-                     if n else "  [部署] 没有友方坦克，效果落空。")
-        elif d == "swap_position":      # 第39: 与一个友方单位交换位置
-            front = [x for x in p.board
-                     if x is not unit and x.position == "前线" and x.defense > 0]
-            others = front or [x for x in p.board if x is not unit and x.defense > 0]
-            if others:
-                t = others[0]
-                unit.slot, t.slot = t.slot, unit.slot
-                unit.position, t.position = t.position, unit.position
-                for x in (unit, t):     # 前线加成/烟幕随位置修正
-                    if x.position == "前线":
-                        self._on_arrive_frontline(x)
-                    else:
-                        self._on_leave_frontline(x)
-                        if x.has("烟幕"):
-                            pass        # 支援线允许保留烟幕
-                self.log(f"  [部署] {unit.name} 与 {t.name} 交换了位置。")
-            else:
-                self.log("  [部署] 没有可交换的友方单位。")
-        elif d == "free_unit2":         # 第4空降: 手中1张费用≤2的单位费用变 0
-            cands = [c for c in p.hand if c.kind == "unit" and c.cost <= 2
-                     and not (getattr(c, "traits", None) or {}).get("cost_free")]
-            if cands:
-                c = min(cands, key=lambda c: c.cost)
-                c2 = copy.deepcopy(c)
-                c2.traits = dict(c2.traits)
-                c2.traits["cost_free"] = True
-                p.hand[p.hand.index(c)] = c2
-                self.log(f"  [部署] {unit.name}：{c.name} 的费用变为 0！")
-            else:
-                self.log("  [部署] 手中没有费用≤2的单位，效果落空。")
-        elif d == "production_to_hand": # 第957: 将1张"生产"加入手中
-            p.hand.append(NEUTRAL_PRODUCTION)
-            self.log(f"  [部署] {unit.name}：一张 [生产] 加入手牌。")
+        t = self._strongest([u for u in foe.board if u.position == "前线"])
+        if t:
+            self.keyword_move(t, "后方", source="召集")
+        else:
+            self.log("  [部署] 敌方没有前线单位，[召集] 效果落空。")
+
+    def _deploy_rally_ally(self, unit):
+        """[召集]友方：最危急（防御最低）的前线友方单位撤回支援阵线"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        cands = [u for u in p.board if u.position == "前线"]
+        t = min(cands, key=lambda u: (u.defense, u.attack)) if cands else None
+        if t:
+            self.keyword_move(t, "后方", source="召集")
+        else:
+            self.log("  [部署] 我方没有前线单位，[召集] 效果落空。")
+
+    def _deploy_advance_ally(self, unit):
+        """[进军]友方：攻击力最高的支援阵线友方单位调到前线"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        t = self._strongest([u for u in p.board if u.position == "后方"])
+        if t:
+            self.keyword_move(t, "前线", source="进军")
+        else:
+            self.log("  [部署] 我方没有支援阵线单位，[进军] 效果落空。")
+
+    def _deploy_per_enemy(self, unit):
+        """第13步兵团: 每有一个敌方单位，+1/+1"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        n = len(foe.board)
+        if n:
+            unit.attack += n
+            unit.defense += n
+            unit.max_defense += n
+            self.log(f"  [部署] {unit.name} 因敌方 {n} 个单位获得 +{n}/+{n}（{unit.attack}/{unit.defense}）。")
+
+    def _deploy_us_draw2(self, unit):
+        """谢尔曼: 前线有美军单位则抽 2 张牌"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        if any(u.position == "前线" and u.card.nation == "美国" for u in p.board):
+            self.draw_cards(p, 2)
+            self.log(f"  [部署] {unit.name}：前线有美军单位，抽了 2 张牌！")
+
+    def _deploy_air4(self, unit):
+        """P-51: 随机对一个敌方空军造成 4 点伤害"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        air = [u for u in foe.board if u.unit_type in ("战斗机", "轰炸机")]
+        if air:
+            t = self.rng.choice(air)
+            self.log(f"  [部署] {unit.name} 对 {t.name} 造成 4 点伤害！")
+            self.damage_unit(t, 4, source=unit)
+        else:
+            self.log("  [部署] 敌方没有空军单位。")
+
+    def _deploy_nuke3(self, unit):
+        """蚊式: 对一个（攻击力最高的）敌方单位造成 3 点伤害"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        t = self._strongest([u for u in foe.board if u.defense > 0])
+        if t:
+            self.log(f"  [部署] {unit.name} 对 {t.name} 造成 3 点伤害！")
+            self.damage_unit(t, 3, source=unit)
+
+    def _deploy_bomb1(self, unit):
+        """零战: 造成 1 点伤害（随机敌方单位，无则打总部）"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        live = [u for u in foe.board if u.defense > 0]
+        if live:
+            t = self.rng.choice(live)
+            self.log(f"  [部署] {unit.name} 对 {t.name} 造成 1 点伤害。")
+            self.damage_unit(t, 1, source=unit)
+        else:
+            self.log(f"  [部署] {unit.name} 对敌方总部造成 1 点伤害。")
+            self.damage_hq(foe, 1, source=unit)
+
+    def _deploy_snipe2(self, unit):
+        """丛林渗透队: 消灭一个攻击力≤2 的（攻击力最高的）敌方单位"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        t = self._strongest([u for u in foe.board
+                             if u.defense > 0 and u.attack <= 2])
+        if t:
+            self.log(f"  [部署] {unit.name} 偷袭并消灭了 {t.name}！")
+            self.destroy_unit(t)
+        else:
+            self.log("  [部署] 没有攻击力≤2 的敌方单位可供消灭。")
+
+    def _deploy_gurkha(self, unit):
+        """廓尔喀: 本回合每使用过 1 个指令 +1 攻击"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        n = p.orders_played
+        if n:
+            unit.attack += n
+            self.log(f"  [部署] {unit.name} 因本回合使用过 {n} 个指令获得 +{n} 攻击（{unit.attack}）。")
+
+    def _deploy_yokosuka(self, unit):
+        """横须贺: 每控制一个 0 费单位 +1/+1"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        n = sum(1 for u in p.board if u is not unit and u.card.cost == 0)
+        if n:
+            unit.attack += n
+            unit.defense += n
+            unit.max_defense += n
+            self.log(f"  [部署] {unit.name} 因 {n} 个 0 费单位获得 +{n}/+{n}（{unit.attack}/{unit.defense}）。")
+
+    def _deploy_m1340(self, unit):
+        """M13/40: 单位数多于对手→闪击+奋战，否则→警卫"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        if len(p.board) > len(foe.board):
+            unit.keywords += ["闪击", "奋战"]
+            unit.can_attack = True
+            self.log(f"  [部署] {unit.name} 获得了 [闪击] 和 [奋战]！")
+        else:
+            unit.keywords.append("警卫")
+            self.log(f"  [部署] {unit.name} 获得了 [警卫]。")
+
+    def _deploy_foe_hand(self, unit):
+        """殖民步兵: 对手每有一张手牌 +1/+1"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        n = len(foe.hand)
+        if n:
+            unit.attack += n
+            unit.defense += n
+            unit.max_defense += n
+            self.log(f"  [部署] {unit.name} 因对手的 {n} 张手牌获得 +{n}/+{n}（{unit.attack}/{unit.defense}）。")
+
+    def _deploy_draw1(self, unit):
+        """华沙守军(近似原版情报联动): 抽一张牌"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        self.draw_cards(p, 1)
+        self.log(f"  [部署] {unit.name} 抽了 1 张牌。")
+
+    def _deploy_front_army_def(self, unit):
+        """第4先锋营: 前线所有友方陆军防御 +1"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        n = 0
+        for x in p.board:
+            if x.position == "前线" and x.unit_type in ("步兵", "坦克") and x.defense > 0:
+                x.defense += 1
+                x.max_defense += 1
+                n += 1
+        self.log(f"  [部署] {unit.name}：前线 {n} 个友方陆军防御 +1。"
+                 if n else "  [部署] 前线没有友方陆军，效果落空。")
+
+    def _deploy_self_advance(self, unit):
+        """第18步兵团: 部署：进军"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        self.keyword_move(unit, "前线", source="进军")
+
+    def _deploy_ger_tank_minus(self, unit):
+        """第104装甲掷弹兵团: 有友方坦克则行动费 -1"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        if any(x.unit_type == "坦克" and x.defense > 0 for x in p.board):
+            unit.operate = max(0, unit.operate - 1)
+            self.log(f"  [部署] {unit.name}：有友方坦克，行动费 -1（⚡{unit.operate}）。")
+
+    def _deploy_guard_if_blitz(self, unit):
+        """第1097: 有敌方闪击单位 → 守护 +2 防御"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        if any(x.has("闪击") for x in foe.board):
+            unit.keywords.append("守护")
+            unit.defense += 2
+            unit.max_defense += 2
+            self.log(f"  [部署] {unit.name}：敌方有闪击单位，获得[守护]与 +2 防御"
+                     f"（{unit.defense}）。")
+
+    def _deploy_counter_develop(self, unit):
+        """第15侦察营: 开发一张德国反制（卡组→反制区）"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        cs = [c for c in p.deck if c.kind == "counter" and c.nation == "德国"]
+        if cs and len(p.counters) < COUNTER_SLOTS:
+            c = cs[0]
+            p.deck.remove(c)
+            p.counters.append(c)
+            self.log(f"  [部署] {unit.name}：开发反制 [ {c.name} ]！")
+        else:
+            self.log("  [部署] 卡组里没有可开发的德国反制（或反制区已满）。")
+
+    def _deploy_counter_from_hand(self, unit):
+        """库尔马克侦察营: 手中反制免费布置到反制区"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        cs = [c for c in p.hand if c.kind == "counter"]
+        if cs and len(p.counters) < COUNTER_SLOTS:
+            c = cs[0]
+            p.hand.remove(c)
+            p.counters.append(c)
+            self.log(f"  [部署] {unit.name}：将手中的 [ {c.name} ] 激活布置到反制区！")
+        else:
+            self.log("  [部署] 手中没有反制（或反制区已满）。")
+
+    def _deploy_deathmark(self, unit):
+        """第738猎兵团: 标记一个敌方单位，其被消灭时抽牌"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        t = self._strongest([x for x in foe.board if x.defense > 0])
+        if t:
+            t.traits["deathwatch_owner"] = p
+            self.log(f"  [部署] {unit.name} 标记 {t.name}：其被消灭时抽一张牌。")
+
+    def _deploy_bounce_ally(self, unit):
+        """第74: 一个友方单位返回手牌，自身 +1/+1"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        others = [x for x in p.board if x is not unit]
+        if others:
+            t = min(others, key=lambda x: (x.attack, x.defense))
+            p.board.remove(t)
+            p.hand.append(t.card)
+            unit.attack += 1
+            unit.defense += 1
+            unit.max_defense += 1
+            self.log(f"  [部署] {unit.name}：{t.name} 返回手牌，自身 +1/+1"
+                     f"（{unit.attack}/{unit.defense}）。")
+        else:
+            self.log("  [部署] 没有其他友方单位，效果落空。")
+
+    def _deploy_ally_minus_operate(self, unit):
+        """第62步兵团: 一个友方单位行动费 -1"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        others = [x for x in p.board if x is not unit and x.operate > 0]
+        if others:
+            t = self._strongest(others)
+            t.operate -= 1
+            self.log(f"  [部署] {unit.name}：{t.name} 行动费 -1（⚡{t.operate}）。")
+        else:
+            self.log("  [部署] 没有可减费的友方单位。")
+
+    def _deploy_unique_buff(self, unit):
+        """第989: 若是唯一友方单位 +2/+2"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        if not any(x is not unit for x in p.board):
+            unit.attack += 2
+            unit.defense += 2
+            unit.max_defense += 2
+            self.log(f"  [部署] {unit.name}：唯一友军，获得 +2/+2"
+                     f"（{unit.attack}/{unit.defense}）。")
+
+    def _deploy_hq_hit_check(self, unit):
+        """第304: 本回合敌方总部受过伤则 +2/+2"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        if getattr(self, "hq_hit_turn", {}).get(foe) == self.turn_num:
+            unit.attack += 2
+            unit.defense += 2
+            unit.max_defense += 2
+            self.log(f"  [部署] {unit.name}：敌方总部本回合受过伤，+2/+2"
+                     f"（{unit.attack}/{unit.defense}）。")
+        else:
+            self.log("  [部署] 本回合敌方总部还未受伤，效果落空。")
+
+    def _deploy_ally_tank_atk2(self, unit):
+        """第33: 所有友方坦克攻击 +2"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        n = 0
+        for x in p.board:
+            if x is not unit and x.unit_type == "坦克" and x.defense > 0:
+                x.attack += 2
+                n += 1
+        self.log(f"  [部署] {unit.name}：{n} 个友方坦克攻击 +2。"
+                 if n else "  [部署] 没有友方坦克，效果落空。")
+
+    def _deploy_swap_position(self, unit):
+        """第39: 与一个友方单位交换位置"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        front = [x for x in p.board
+                 if x is not unit and x.position == "前线" and x.defense > 0]
+        others = front or [x for x in p.board if x is not unit and x.defense > 0]
+        if others:
+            t = others[0]
+            unit.slot, t.slot = t.slot, unit.slot
+            unit.position, t.position = t.position, unit.position
+            for x in (unit, t):     # 前线加成/烟幕随位置修正
+                if x.position == "前线":
+                    self._on_arrive_frontline(x)
+                else:
+                    self._on_leave_frontline(x)
+                    if x.has("烟幕"):
+                        pass        # 支援线允许保留烟幕
+            self.log(f"  [部署] {unit.name} 与 {t.name} 交换了位置。")
+        else:
+            self.log("  [部署] 没有可交换的友方单位。")
+
+    def _deploy_free_unit2(self, unit):
+        """第4空降: 手中1张费用≤2的单位费用变 0"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        cands = [c for c in p.hand if c.kind == "unit" and c.cost <= 2
+                 and not (getattr(c, "traits", None) or {}).get("cost_free")]
+        if cands:
+            c = min(cands, key=lambda c: c.cost)
+            c2 = copy.deepcopy(c)
+            c2.traits = dict(c2.traits)
+            c2.traits["cost_free"] = True
+            p.hand[p.hand.index(c)] = c2
+            self.log(f"  [部署] {unit.name}：{c.name} 的费用变为 0！")
+        else:
+            self.log("  [部署] 手中没有费用≤2的单位，效果落空。")
+
+    def _deploy_production_to_hand(self, unit):
+        """第957: 将1张"生产"加入手中"""
+        p = unit.owner
+        foe = self.opponent_of(p)
+        p.hand.append(NEUTRAL_PRODUCTION)
+        self.log(f"  [部署] {unit.name}：一张 [生产] 加入手牌。")
 
     # ---------------- 前线机制 ----------------
     def frontline_used(self):
@@ -2580,7 +2890,22 @@ class Game:
               if u.unit_type == "战斗机" and u.defense > 0]
         return max(fs, key=lambda u: (u.attack, u.defense)) if fs else None
 
+    def _pay_attack_cost(self, attacker):
+        """支付一次攻击的行动费；不足时记日志并返回 None（取消攻击）。"""
+        if not attacker.operate:
+            return 0
+        owner = attacker.owner
+        if owner.kredits < attacker.operate:
+            self.log(f"  {attacker.name} 需要 {attacker.operate} 点行动费，指挥点不足，攻击取消！")
+            return None
+        owner.kredits -= attacker.operate
+        self.log(f"  {attacker.name} 支付 {attacker.operate} 点行动费（剩余 {owner.kredits}）。")
+        return attacker.operate
+
     def do_attack(self, attacker, target):
+        # [隐蔽]：攻击或被攻击都会揭示
+        self.reveal_unit(attacker)
+        self.reveal_unit(target)
         # [拦截]兜底：正常流程 attack_targets 已把轰炸机目标限制为战斗机；
         # 若直接调用本函数传入非战斗机目标，仍强制转向敌方战斗机
         if attacker.unit_type == "轰炸机" and target.unit_type != "战斗机":
@@ -2590,14 +2915,9 @@ class Game:
                 target = fi
         self.log(f"  {attacker.name} 攻击 {target.name}！")
         # 行动费：攻击前支付（不足则取消攻击）
-        spent = 0
-        if attacker.operate:
-            if attacker.owner.kredits < attacker.operate:
-                self.log(f"  {attacker.name} 需要 {attacker.operate} 点行动费，指挥点不足，攻击取消！")
-                return
-            attacker.owner.kredits -= attacker.operate
-            spent = attacker.operate
-            self.log(f"  {attacker.name} 支付 {attacker.operate} 点行动费（剩余 {attacker.owner.kredits}）。")
+        spent = self._pay_attack_cost(attacker)
+        if spent is None:
+            return
         # 反制触发
         counter = self.check_counter(target.owner, "attack", attacker)
         if counter:
@@ -2664,6 +2984,7 @@ class Game:
         self._post_action(attacker, spent, attack=True)
 
     def do_hq_attack(self, attacker):
+        self.reveal_unit(attacker)
         enemy = self.opponent_of(attacker.owner)
         # 战斗机拦截轰炸机对总部的空袭
         if attacker.unit_type == "轰炸机":
@@ -2680,14 +3001,9 @@ class Game:
             attacker.attacks_made += 1
             return
         # 行动费：攻击总部同样需要支付
-        spent = 0
-        if attacker.operate:
-            if attacker.owner.kredits < attacker.operate:
-                self.log(f"  {attacker.name} 需要 {attacker.operate} 点行动费，指挥点不足，攻击取消！")
-                return
-            attacker.owner.kredits -= attacker.operate
-            spent = attacker.operate
-            self.log(f"  {attacker.name} 支付 {attacker.operate} 点行动费（剩余 {attacker.owner.kredits}）。")
+        spent = self._pay_attack_cost(attacker)
+        if spent is None:
+            return
         dmg = self.hq_damage(attacker)
         bonus = "（轰炸机 +2）" if attacker.unit_type == "轰炸机" else ""
         if attacker.traits.get("katyusha"):
@@ -2730,6 +3046,60 @@ class Game:
         return None
 
     # ---------------- 出牌 ----------------
+    def _play_unit(self, p, card):
+        """从手牌部署单位并结算部署/协力/卡茨曼团联动"""
+        unit = self.deploy_unit(p, card)
+        self.log(f"  {p.name} 部署了 {unit}")
+        self.on_deploy(unit)
+        # [协力]：回合开始时场上没有同国家友方单位 → 总部士气伤害。
+        # 判定用回合开始时的快照（官方规则），不看出牌瞬间的场面；
+        # 士气伤害计数与牌库抽空共用 p.morale（1 起递增）。
+        if "协力" in unit.keywords and unit in p.board:
+            if card.nation not in p.turn_start_nations:
+                p.morale += 1
+                self.log(f"  [协力] {p.name} 回合开始时场上没有 {card.nation} 友军，"
+                         f"总部受到 {p.morale} 点士气伤害！")
+                self.damage_hq(p, p.morale)
+        # 卡茨曼团：友方使用卡牌时，其行动费 +1（本回合）
+        for x in p.board:
+            if x.traits.get("katzmann") and x.defense > 0:
+                x.operate += 1
+                x.katz_added += 1
+                self.log(f"  {x.name} 的行动费 +1（本回合，⚡{x.operate}）。")
+
+    def _play_counter(self, p, card):
+        """暗置一张反制卡"""
+        p.counters.append(card)
+        self.log(f"  {p.name} 暗中布置了一张反制卡……")
+        self.emit({"type": "counter_set", "player": p})
+
+    def _play_order(self, p, card):
+        """打出指令牌：先过敌方反制，再结算效果与联动"""
+        counter = self.check_counter(self.opponent_of(p), "order", card)
+        if counter:
+            self.log(f"  ⚡ {p.name} 打出指令 [ {card.name} ]——"
+                     f"敌方反制 [ {counter.name} ] 触发，指令被无效化！")
+            self.emit({"type": "counter", "card": counter})
+            p.discard.append(card)
+            return
+        self.log(f"  {p.name} 打出指令牌 [ {card.name} ]")
+        self.emit({"type": "order", "card": card, "player": p})
+        p.orders_played += 1
+        # 九五式轻战车：双方每次使用指令，其总部受 1 点伤害
+        for pl in self.players:
+            for u in pl.board:
+                if u.traits.get("order_pain"):
+                    self.log(f"  {u.name} 的联动：{p.name} 的总部受到 1 点伤害！")
+                    self.damage_hq(p, 1, source=u)
+        card.effect(self, p)
+        p.discard.append(card)
+        # 山地人营：友方使用指令时抽一张牌（近似原版「转换卡牌」，一回合一次）
+        for u in p.board:
+            if (u.traits.get("order_draw_once") and u.defense > 0
+                    and self._once(p, f"mtn_camp_{id(u)}")):
+                self.draw_cards(p, 1)
+                self.log(f"  {u.name}：友方使用指令，抽一张牌。")
+
     def play_card(self, p, idx):
         # 边界校验：负索引在 Python 里是合法的（-1 取最后一张），网络/插件
         # 传来的 idx 只挡了正向越界，负数会静默打出错误的手牌。
@@ -2749,59 +3119,16 @@ class Game:
                 p.hand.insert(idx, card)
                 p.kredits += cost
                 return False
-            unit = self.deploy_unit(p, card)
-            self.log(f"  {p.name} 部署了 {unit}")
-            self.on_deploy(unit)
-            # [协力]：回合开始时场上没有同国家友方单位 → 总部士气伤害。
-            # 判定用回合开始时的快照（官方规则），不看出牌瞬间的场面；
-            # 士气伤害计数与牌库抽空共用 p.morale（1 起递增）。
-            if "协力" in unit.keywords and unit in p.board:
-                if card.nation not in p.turn_start_nations:
-                    p.morale += 1
-                    self.log(f"  [协力] {p.name} 回合开始时场上没有 {card.nation} 友军，"
-                             f"总部受到 {p.morale} 点士气伤害！")
-                    self.damage_hq(p, p.morale)
-            # 卡茨曼团：友方使用卡牌时，其行动费 +1（本回合）
-            for x in p.board:
-                if x.traits.get("katzmann") and x.defense > 0:
-                    x.operate += 1
-                    x.katz_added += 1
-                    self.log(f"  {x.name} 的行动费 +1（本回合，⚡{x.operate}）。")
+            self._play_unit(p, card)
         elif card.kind == "counter":
             if len(p.counters) >= COUNTER_SLOTS:
                 self.log(f"  反制区已满（最多 {COUNTER_SLOTS} 张）！")
                 p.hand.insert(idx, card)
                 p.kredits += cost
                 return False
-            p.counters.append(card)
-            self.log(f"  {p.name} 暗中布置了一张反制卡……")
-            self.emit({"type": "counter_set", "player": p})
+            self._play_counter(p, card)
         else:
-            # 指令牌可能被敌方的反制（如战术欺骗）无效化
-            counter = self.check_counter(self.opponent_of(p), "order", card)
-            if counter:
-                self.log(f"  ⚡ {p.name} 打出指令 [ {card.name} ]——"
-                         f"敌方反制 [ {counter.name} ] 触发，指令被无效化！")
-                self.emit({"type": "counter", "card": counter})
-                p.discard.append(card)
-                return True
-            self.log(f"  {p.name} 打出指令牌 [ {card.name} ]")
-            self.emit({"type": "order", "card": card, "player": p})
-            p.orders_played += 1
-            # 九五式轻战车：双方每次使用指令，其总部受 1 点伤害
-            for pl in self.players:
-                for u in pl.board:
-                    if u.traits.get("order_pain"):
-                        self.log(f"  {u.name} 的联动：{p.name} 的总部受到 1 点伤害！")
-                        self.damage_hq(p, 1, source=u)
-            card.effect(self, p)
-            p.discard.append(card)
-            # 山地人营：友方使用指令时抽一张牌（近似原版「转换卡牌」，一回合一次）
-            for u in p.board:
-                if (u.traits.get("order_draw_once") and u.defense > 0
-                        and self._once(p, f"mtn_camp_{id(u)}")):
-                    self.draw_cards(p, 1)
-                    self.log(f"  {u.name}：友方使用指令，抽一张牌。")
+            self._play_order(p, card)
         return True
 
     # ---------------- 回合流程 ----------------
@@ -3098,8 +3425,194 @@ class Game:
                 total += self.hq_damage(u) * max(1, u.max_attacks)   # 奋战可打两次
         return total
 
+    # ---------------- 智能 AI 决策 ----------------
+    @staticmethod
+    def _ai_unit_value(card, p):
+        """出牌期望价值：基础战力 + 关键词 + 当前场面联动"""
+        v = float(card.cost)
+        if card.kind == "unit":
+            v += card.attack * 0.9 + card.defense * 0.8
+            v += 0.5 * len(card.keywords)
+            if "闪击" in card.keywords:
+                v += 1.2
+            if "警卫" in card.keywords or "守护" in card.keywords:
+                v += 0.8
+            # 当前场面上已有的联动词条
+            for x in p.board:
+                t = x.traits
+                if t.get("inf_aura") and card.unit_type == "步兵":
+                    v += 1.0
+                if t.get("vet_when") == "ally_tank_deploy" and card.unit_type == "坦克":
+                    v += 1.0
+                if t.get("deploy_kredits4") and card.attack >= 4:
+                    v += 1.5
+                if t.get("moto_buff") and card.nation == "德国":
+                    v += 0.8
+                if t.get("katzmann"):
+                    v -= 0.3
+        elif card.kind == "counter":
+            v += 1.5
+        else:
+            v += 1.2
+            if "协力" in getattr(card, "keywords", []):
+                v -= 0.5
+        return v
+
+    def _ai_attack_score(self, attacker, target):
+        """攻击一个单位动作的期望收益（越高越优先）"""
+        dmg = attacker.attack
+        t2 = attacker.traits.get("dmg2")
+        if t2 and (target.unit_type in t2
+                   or (target.unit_type in ("战斗机", "轰炸机") and "空军" in t2)):
+            dmg *= 2
+        if attacker.traits.get("anti_strong") and target.attack > attacker.attack:
+            dmg += 2
+        dmg = max(0, dmg - target.armor)
+        killed = dmg >= target.defense
+
+        # 伏击先出手（不受远程/冲击豁免），其余反击仅近战吃
+        ambush = 0
+        if target.has("伏击"):
+            ad = target.attack
+            at2 = target.traits.get("dmg2")
+            if at2 and (attacker.unit_type in at2
+                        or (attacker.unit_type in ("战斗机", "轰炸机") and "空军" in at2)):
+                ad *= 2
+            ambush = max(0, ad - attacker.armor)
+        ranged = attacker.unit_type in ("轰炸机", "炮兵")
+        shocked = attacker.has("冲击")
+        counter = 0 if (ranged or shocked or target.has("伏击"))             else max(0, target.attack - attacker.armor)
+        incoming = counter + ambush
+        die = incoming >= attacker.defense
+
+        val = (target.attack + target.defense) * (1.35 if killed else 0.28)
+        val += 0.45 * dmg
+        # 优先清掉带威胁关键词的单位
+        val += 0.7 * sum(1 for kw in ("伏击", "警卫", "守护", "亡计", "闪击",
+                                      "奋战", "动员", "order_pain", "order_draw_once")
+                         if kw in target.keywords or kw in target.traits)
+        if killed and attacker.traits.get("overflow_hq"):
+            val += 0.5 * (dmg - target.defense)
+        if die:
+            val -= (attacker.attack + attacker.defense) * 1.15
+        val -= 0.35 * incoming
+        if target.has("伏击") and not killed and not die:
+            val -= 0.4
+        return val
+
+    def _ai_hq_score(self, attacker, foe, lethal):
+        """直击敌方总部的期望收益"""
+        dmg = self.hq_damage(attacker)
+        if attacker.traits.get("katyusha"):
+            dmg += 0.5
+        score = dmg * 2.2
+        if dmg >= foe.hq:
+            score += 1000
+        elif lethal:
+            score += 3.0
+        score += (20 - foe.hq) * 0.12
+        return score
+
     def ai_steps(self):
-        """AI 回合的分步执行器：每完成一个动作 yield 一次，供 GUI 逐步播放动画"""
+        """AI 回合分步执行器：每完成一个动作 yield 一次，供 GUI 逐步播放动画。
+
+        默认使用评分式智能决策；Player.ai_policy == "legacy" 时切回旧版基线。
+        """
+        p = self.current
+        if self.over:
+            return
+        if getattr(p, "ai_policy", "smart") == "legacy":
+            yield from self._ai_steps_legacy()
+            return
+        if self.ai_should_concede(p):
+            self.over = True
+            self.conceded = p
+            yield {"type": "concede", "player": p, "reason": self.ai_concede_reason(p)}
+            return
+        acted = True
+        skipped_violation = set()
+        while acted:
+            acted = False
+            if self.force_end:
+                break
+            cands = sorted(self.playable_cards(p),
+                           key=lambda i: (self._ai_unit_value(p.hand[i], p),
+                                          self.get_cost(p.hand[i], p)),
+                           reverse=True)
+            # [协力]：先出安全牌并记住放弃的违约卡；只剩违约牌且本回合
+            # 尚未放弃过时才吃一次士气伤害，避免「先忍后又违约」。
+            viol = [i for i in cands
+                    if "协力" in getattr(p.hand[i], "keywords", [])
+                    and p.hand[i].nation not in p.turn_start_nations]
+            safe = [i for i in cands if i not in viol]
+            if safe:
+                pool = safe
+                for i in viol:
+                    skipped_violation.add(id(p.hand[i]))
+            elif not skipped_violation:
+                pool = cands
+            else:
+                pool = []
+            for idx in pool:
+                card = p.hand[idx]
+                if self.play_card(p, idx):
+                    acted = True
+                    yield {"type": "play", "card": card}
+                    break
+            for pl in self.players:
+                for u in list(pl.board):
+                    if u.defense <= 0:
+                        self.destroy_unit(u)
+        if self.force_end:
+            yield {"type": "end"}
+            return
+        # 机动：前线可占时坦克上前线（坦克移动后仍可攻击）
+        for u in list(p.board):
+            if (u.position == "后方" and not u.moved and not u.fresh_deploy
+                    and self.can_take_frontline(p)):
+                if u.unit_type == "坦克":
+                    if self.move_unit(u, "前线"):
+                        yield {"type": "move", "unit": u}
+        # 攻击：每轮对全部「攻击者 × 目标」评分，选全局最优，斩杀时集中打总部
+        foe = self.opponent_of(p)
+        guard = 0
+        while guard < 40:
+            guard += 1
+            ready = [u for u in p.board if u.defense > 0 and self.unit_ready(u)]
+            if not ready:
+                break
+            hq_ready = [u for u in ready if self.can_hit_hq(u)[0]]
+            lethal = sum(self.hq_damage(u) for u in hq_ready) >= foe.hq
+            best = None
+            for u in ready:
+                if self.can_hit_hq(u)[0]:
+                    s = self._ai_hq_score(u, foe, lethal)
+                    if best is None or s > best[0]:
+                        best = (s, u, None)
+                for t in self.attack_targets(u):
+                    s = self._ai_attack_score(u, t)
+                    if best is None or s > best[0]:
+                        best = (s, u, t)
+            if best is None:
+                break
+            _, u, target = best
+            made = u.attacks_made
+            if target is None:
+                self.do_hq_attack(u)
+                yield {"type": "hq_attack", "unit": u}
+            else:
+                self.do_attack(u, target)
+                yield {"type": "attack", "unit": u, "target": target}
+            for pl in self.players:
+                for dead in list(pl.board):
+                    if dead.defense <= 0:
+                        self.destroy_unit(dead)
+            if u.attacks_made == made:
+                break
+        yield {"type": "end"}
+
+    def _ai_steps_legacy(self):
+        """旧版 AI 决策（保留作基线对照与回放兼容）"""
         p = self.current
         # 对局已结束就别再动了（GUI 可能在结算后又推进了一次）
         if self.over:

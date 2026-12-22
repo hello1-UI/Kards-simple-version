@@ -1150,11 +1150,21 @@ def test_app_hybrid_game():
     # toggle_speed 直接 configure 会 AttributeError。
     b2 = app._activate_pyboard()
     try:
+        # 显式固定 busy 状态：原断言依赖对局停在动画中（busy=True），
+        # 而 AI 步进节奏变化后退出时可能已空闲，导致意图生效与否不稳定。
+        app.fast_ai, app.ai_step_ms = False, 850
+        app.busy = True
         app.toggle_speed()
-        app.pyboard_intent({"k": "speed"})
+        app.pyboard_intent({"k": "speed"})     # busy 时意图应被忽略
         app.toggle_speed()
         check("pygame 模式点「加速」不闪退（回归）",
               app.fast_ai is False and app.ai_step_ms == 850)
+        app.busy = False
+        app.pyboard_intent({"k": "speed"})     # 空闲时意图生效
+        check("空闲时「加速」意图生效",
+              app.fast_ai is True and app.ai_step_ms == 300)
+        app.pyboard_intent({"k": "speed"})
+        app.fast_ai, app.ai_step_ms = False, 850
     except Exception as exc:                   # noqa: BLE001
         check("pygame 模式点「加速」不闪退（回归）", False, repr(exc))
     finally:

@@ -1695,6 +1695,20 @@ class PygameBoard:
                 tint = pygame.Surface(r.size, pygame.SRCALPHA)
                 tint.fill((*C(ref.flash_tint[0]), 70))
                 surf.blit(tint, r.topleft, special_flags=pygame.BLEND_RGBA_ADD)
+        # [隐蔽]：敌方看不到卡面（名称/攻防/关键词），只画卡背
+        g_now = self._game_state()
+        hidden = (getattr(u, "hidden", False) and g_now is not None
+                  and u.owner is not g_now.players[0])
+        if hidden:
+            rr(surf, r, C("#1c222c"), radius=6, border_color=C("#3a4354"))
+            qf = font(26, True)
+            qs = qf.render("?", True, C("#55617a"))
+            surf.blit(qs, (r.centerx - qs.get_width() // 2,
+                           r.centery - qs.get_height() // 2 - 6))
+            sf0 = font(11)
+            ts = sf0.render("隐蔽", True, C(DIM))
+            surf.blit(ts, (r.centerx - ts.get_width() // 2, r.centery + 12))
+            return
         nf = font(14, True)
         name = truncate(u.name, nf, r.w - 16)
         surf.blit(nf.render(name, True, C(TEXT)), (r.x + 8, r.y + 6))
@@ -1714,6 +1728,11 @@ class PygameBoard:
                    RED, bg=_mixc(BG_ALT, "#000000", 0.28), fnt=af)
         stat_badge(surf, r.right - 19, r.bottom - 17, str(u.defense),
                    GREEN, bg=_mixc(BG_ALT, "#000000", 0.28), fnt=af)
+        if getattr(u, "suppressed", False):
+            # [抑制]标记：关键词与加成已清空
+            rr(surf, (r.x + 6, r.y + 44, 18, 16), C("#3a2f20"), radius=3)
+            surf.blit(font(10, True).render("抑", True, C("#ffb454")),
+                      (r.x + 9, r.y + 46))
         if ref.guard:
             # 小盾牌
             cx, cy = r.right - 16, r.y + 16
@@ -2128,10 +2147,17 @@ class PygameBoard:
                     lines.append((ln, TEXT, False))
         elif u is not None:
             card = u.card
-            lines.append((u.name, TEXT, True))
-            lines.append((f"{card.nation} · {u.unit_type} · 当前 {u.attack}/{u.defense}", DIM, False))
-            if u.keywords:
-                lines.append((kw_text(u.keywords), GOLD, False))
+            if (getattr(u, "hidden", False) and g is not None
+                    and u.owner is not g.players[0]):
+                lines.append(("隐蔽单位", TEXT, True))
+                lines.append(("卡背朝上 · 攻击或被攻击时揭示", DIM, False))
+            else:
+                lines.append((u.name, TEXT, True))
+                lines.append((f"{card.nation} · {u.unit_type} · 当前 {u.attack}/{u.defense}", DIM, False))
+                if u.keywords:
+                    lines.append((kw_text(u.keywords), GOLD, False))
+                if getattr(u, "suppressed", False):
+                    lines.append(("已[抑制]：失去关键词与加成", "#ffb454", False))
         if not lines:
             return
         w = 330

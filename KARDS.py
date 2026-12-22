@@ -6855,6 +6855,17 @@ class App(tk.Tk):
             self.show_banner(f"📦 [收缴] 缴获 {ev['card'].name}！", GOLD, 900)
         elif t == "deploy":
             self.pending_flash.append((ev["unit"], GREEN))
+        elif t == "suppress":
+            self.pending_flash.append((ev["unit"], GOLD))
+            self.show_banner(f"🚫 [抑制] {ev['unit'].name} 失去全部关键词与加成", GOLD, 1100)
+        elif t == "control":
+            self.pending_flash.append((ev["unit"], GREEN))
+            self.show_banner(f"🔄 获得 {ev['unit'].name} 的控制权", GOLD, 1100)
+        elif t == "intel":
+            names = "、".join(c.name for c in ev.get("cards", [])[:3])
+            self.show_banner(f"🕵 情报：{names}", GOLD, 1400)
+        elif t == "reveal":
+            self.pending_flash.append((ev["unit"], GOLD))
         elif t == "move":
             pass    # 行军动画由 _ai_play_next / 联机 msg 回放负责
 

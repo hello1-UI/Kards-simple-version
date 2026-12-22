@@ -312,7 +312,7 @@ def main():
 
     print("== 18. 卡池完整性/稀有度/卡组构建 ==")
     db = K.card_database()
-    check("卡池数量257", len(db) == 257, f"n={len(db)}")
+    check("卡池数量262", len(db) == 262, f"n={len(db)}")
     rar = {}
     for c in db.values():
         rar[c.rarity] = rar.get(c.rarity, 0) + 1
