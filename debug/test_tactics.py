@@ -132,22 +132,28 @@ check("战斗机支援线可攻击敌方前线", ef in tg)
 check("战斗机可攻击敌方支援阵线（任意阵线）", er in tg)
 check("战斗机支援线可以打总部", g.can_hit_hq(ftr)[0] is True)
 
-# 轰炸机：同样任意阵线；但同线的战斗机掩护同线目标
+# 轰炸机：同样任意阵线；但 [拦截] 敌方有战斗机时必须优先打战斗机
 g = new_game()
 me, foe = g.players
 bmb = place(g, "斯图卡 B2", me, "后方")            # 轰炸机
 ef = place(g, INF_2_2, foe, "前线", slot=1)
 er = place(g, INF_2_2, foe, "后方", slot=5)
 tg = g.attack_targets(bmb)
-check("轰炸机可攻击敌方前线", ef in tg)
-check("轰炸机可攻击敌方支援阵线", er in tg)
+check("无敌方战斗机时轰炸机可攻击敌方前线", ef in tg)
+check("无敌方战斗机时轰炸机可攻击敌方支援阵线", er in tg)
+check("无敌方战斗机时轰炸机可空袭总部", g.can_hit_hq(bmb)[0] is True)
 front_fi = place(g, "雅克-7", foe, "前线", slot=2)  # 前线的战斗机
 tg = g.attack_targets(bmb)
-check("同线战斗机掩护同线目标", ef not in tg and front_fi in tg)
-check("异线目标仍可攻击（战斗机只在同线拦截）", er in tg)
+check("[拦截]轰炸机只能打战斗机（异线非战斗机也不能打）", tg == [front_fi], str(tg))
+check("[拦截]轰炸机不能空袭总部", g.can_hit_hq(bmb)[0] is False)
 rear_fi = place(g, "雅克-3", foe, "后方", slot=4)   # 支援线的战斗机
 tg = g.attack_targets(bmb)
-check("支援线战斗机掩护支援线目标", er not in tg and rear_fi in tg)
+check("[拦截]任意战线战斗机都算，可在战斗机间任选", set(tg) == {front_fi, rear_fi}, str(tg))
+foe.board.remove(front_fi)
+foe.board.remove(rear_fi)
+tg = g.attack_targets(bmb)
+check("[拦截]敌方战斗机全灭后恢复任意阵线目标", ef in tg and er in tg)
+check("[拦截]敌方战斗机全灭后恢复空袭总部", g.can_hit_hq(bmb)[0] is True)
 
 # 步兵上前线后才打得到敌方支援阵线
 g = new_game()

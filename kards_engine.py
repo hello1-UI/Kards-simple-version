@@ -146,7 +146,7 @@ TERM_GUIDE = [
     ("步兵", "每回合「移动」与「攻击」二选一；打相邻阵线——上前线打敌方支援阵线与总部，敌方占线时在支援线打敌方前线单位。"),
     ("坦克", "同一回合内可以既移动又攻击；攻击范围与步兵相同（相邻阵线）。"),
     ("炮兵", "可攻击任意阵线的敌人（不必上前线）；无视[警卫]。"),
-    ("战斗机", "可攻击任意阵线的敌人（不必上前线）；能拦截敌方轰炸机。"),
+    ("战斗机", "可攻击任意阵线的敌人（不必上前线）；[拦截]：敌方有战斗机时，轰炸机必须优先打战斗机，无法绕过打其它单位或总部。"),
     ("轰炸机", "可攻击任意阵线的敌人（不必上前线）；攻击总部 +2 伤害；无视[警卫]。"),
     ("研发", "总部卡自带的被动，每个主国各不相同。"),
     ("指挥点", "打牌用的资源。开局指挥点槽为 0，我方每回合开始 +1 槽（涨到 12），"
@@ -281,8 +281,8 @@ KEYWORD_DESC_I18N = {
              "ja": "同じターンに移動と攻撃の両方ができる。"},
     "炮兵": {"en": "Attacks targets in any line (no need to reach the frontline). Ignores Guard.",
              "ja": "任意の戦線を攻撃できる（前線に出る必要なし）。護衛を無視。"},
-    "战斗机": {"en": "Attacks targets in any line (no need to reach the frontline). Can intercept bombers.",
-               "ja": "任意の戦線を攻撃できる（前線に出る必要なし）。爆撃機を迎撃できる。"},
+    "战斗机": {"en": "Attacks targets in any line (no need to reach the frontline). [Intercept]: while any enemy fighter is alive, enemy bombers must target a fighter first (no other units or HQ).",
+               "ja": "任意の戦線を攻撃できる（前線に出る必要なし）。[迎撃]：敵戦闘機が生存中は敵爆撃機は戦闘機を優先して攻撃する（他のユニット・本部は不可）。"},
     "轰炸机": {"en": "Attacks targets in any line (no need to reach the frontline); +2 damage vs HQ; ignores Guard.",
                "ja": "任意の戦線を攻撃できる（前線に出る必要なし）。本部に +2。護衛を無視。"},
     "研发": {"en": "A passive built into the HQ card, different for each main nation.",
@@ -398,7 +398,7 @@ RULES_TEXT = [
     "步兵每回合移动/攻击二选一; 坦克可以移动并攻击",
     "步兵/坦克攻击相邻阵线: 在前线打敌方支援阵线+总部; 敌方占据前线时, 支援线可直接打敌方前线单位",
     "空军(战斗机/轰炸机)与炮兵可攻击任意阵线的敌人(不必上前线)",
-    "炮兵/轰炸机无视[警卫]; 轰炸机必须优先攻击敌方战斗机, 且会被战斗机拦截",
+    "[拦截]敌方有战斗机时，轰炸机必须优先打战斗机（不能打其它单位或总部）；炮兵/轰炸机无视[警卫]",
     "打单位必吃反击（唯一免法：进攻方[冲击]）; 轰炸机打总部+2",
     "[伏击]被攻击时先出手；[奋战]每回合攻击两次；[装甲]战斗伤害-1（[装甲2]-2、[装甲3]-3）",
     "[动员]回合开始+1/+1，受伤后失去该词条但保留加成；[亡计]被消灭时对敌方总部造成伤害",
@@ -2466,8 +2466,8 @@ class Game:
 
         另外：
         - 炮兵/轰炸机无视[警卫]
-        - 轰炸机：目标所在阵线有战斗机时，只能先攻击那架战斗机
-          （原版：战斗机阻止敌方轰炸机攻击**同一战线**中的其他目标）
+        - [拦截]：敌方只要有存活战斗机，轰炸机就必须优先攻击战斗机
+          （任意战线均可，不能绕过战斗机打其它单位或总部）
         """
         enemy = self.opponent_of(attacker.owner)
         if attacker.unit_type in RANGED_TYPES:
@@ -2493,10 +2493,9 @@ class Game:
         if attacker.unit_type == "轰炸机":
             fs = [u for u in pool if u.unit_type == "战斗机"]
             if fs:
-                lines = {u.position for u in fs}
-                # 同线的其他目标被战斗机掩护；异线目标不受影响
-                return [u for u in pool
-                        if u.unit_type == "战斗机" or u.position not in lines]
+                # [拦截]：敌方存活战斗机存在时，轰炸机必须优先打战斗机
+                # （不再按战线区分，也不能绕过战斗机打其它单位）
+                return fs
         if attacker.unit_type in ("炮兵", "轰炸机"):
             return pool                  # 无视警卫
         guards = [u for u in pool if u.has("警卫")]
@@ -2526,10 +2525,14 @@ class Game:
 
     def can_hit_hq(self, attacker):
         """前线单位（或支援线的空军/炮兵）能直击敌方总部；
-        敌方#0位警卫保护总部，但炮兵/轰炸机无视警卫"""
+        敌方#0位警卫保护总部，但炮兵/轰炸机无视警卫；
+        敌方有战斗机时[拦截]使轰炸机无法空袭总部"""
         if attacker.position != "前线" and attacker.unit_type not in RANGED_TYPES:
             return False, "只有前线单位能攻击敌方总部！（空军/炮兵在支援线也可以）"
         enemy = self.opponent_of(attacker.owner)
+        if attacker.unit_type == "轰炸机":
+            if any(u.unit_type == "战斗机" and u.defense > 0 for u in enemy.board):
+                return False, "敌方战斗机会[拦截]轰炸机，必须先击落战斗机！"
         if attacker.unit_type not in ("炮兵", "轰炸机"):
             if any(u.has("警卫") and u.slot == 0 for u in enemy.board):
                 return False, "敌方#0位（紧邻总部）有警卫，总部受到保护！"
@@ -2572,13 +2575,14 @@ class Game:
         return dmg
 
     def _interceptor(self, defender_side):
-        """拦截者：防守方攻击力最高的存活战斗机（轰炸机攻击非战斗机目标时触发）"""
+        """[拦截]兜底：防守方攻击力最高的存活战斗机（轰炸机绕过优先目标时强制转向）"""
         fs = [u for u in defender_side.board
               if u.unit_type == "战斗机" and u.defense > 0]
         return max(fs, key=lambda u: (u.attack, u.defense)) if fs else None
 
     def do_attack(self, attacker, target):
-        # 战斗机拦截：轰炸机攻击非战斗机目标时，敌方战斗机紧急升空
+        # [拦截]兜底：正常流程 attack_targets 已把轰炸机目标限制为战斗机；
+        # 若直接调用本函数传入非战斗机目标，仍强制转向敌方战斗机
         if attacker.unit_type == "轰炸机" and target.unit_type != "战斗机":
             fi = self._interceptor(target.owner)
             if fi is not None:
