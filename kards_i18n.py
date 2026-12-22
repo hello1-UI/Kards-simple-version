@@ -558,6 +558,7 @@ LANGS = {
                               "要打敌方支援阵线或总部，请先上前线"
                               "（空军与炮兵可攻击任意阵线）。",
         "log_guard_blocked": "  该目标被相邻位置的[警卫]保护，必须先攻击警卫！",
+        "log_intercept_blocked": "  敌方战斗机会[拦截]轰炸机，必须先击落战斗机！",
         "log_drop_cancel": "  已取消（把卡拖到支援阵线即可部署）。",
         "log_unit_only_rear": "  新单位只能部署在我方支援阵线（绿色高亮处）。",
         "log_bad_drop": "  该落点无法使用这张牌。",
@@ -1210,6 +1211,7 @@ LANGS = {
                               "can attack any line).",
         "log_guard_blocked": "  That target is protected by an adjacent [Guard] — "
                              "attack the Guard first!",
+        "log_intercept_blocked": "  Enemy fighters [Intercept] bombers — shoot down the fighters first!",
         "log_drop_cancel": "  Cancelled (drop the card on the support line to deploy).",
         "log_unit_only_rear": "  New units can only be deployed to your support line "
                               "(the green highlight).",
@@ -1855,6 +1857,7 @@ LANGS = {
                               "敵支援ラインや本部を攻めるには前線へ移動してください"
                               "（空軍と砲兵は任意の戦線を攻撃できます）。",
         "log_guard_blocked": "  その目標は隣接する[護衛]に守られています。先に護衛を攻撃してください！",
+        "log_intercept_blocked": "  敵戦闘機の[迎撃]を受けます。先に戦闘機を撃破してください！",
         "log_drop_cancel": "  キャンセルしました（支援ラインにドロップで配置）。",
         "log_unit_only_rear": "  新規ユニットは味方支援ライン（緑のハイライト）にのみ配置できます。",
         "log_bad_drop": "  その場所にはこのカードを使えません。",

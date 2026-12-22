@@ -6343,7 +6343,11 @@ class App(tk.Tk):
                          f"步兵移动过不能攻击；或行动费不足/攻击次数用完）。")
             return
         if target not in g.players[1].board or target not in g.attack_targets(attacker):
-            if attacker.position == "后方":
+            if attacker.unit_type == "轰炸机" and any(
+                    u.unit_type == "战斗机" and u.defense > 0
+                    for u in g.players[1].board):
+                self.add_log(i18n.t("log_intercept_blocked"))
+            elif attacker.position == "后方":
                 self.add_log(i18n.t("log_need_frontline"))
             else:
                 self.add_log(i18n.t("log_guard_blocked"))
