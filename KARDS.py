@@ -641,8 +641,14 @@ class App(tk.Tk):
         # 启动后静默检查更新（后台线程，不阻塞界面；没更新就自己消失）
         self._update_win = None
         self._update_task = None
+        # 后台下载/更新状态（不弹窗打断，主菜单右上角轻量进度条）
+        self._bg_task = None
+        self._bg_ready = False
+        self._bg_bar = None
+        self._bg_aid = None
+        self._bg_toasted = False
         if self.anim_enabled and "--no-update-check" not in sys.argv:
-            self.after(1500, lambda: self.open_update_dialog(auto=True))
+            self.after(1500, lambda: self._bg_update_start())
 
     def _toggle_fullscreen(self, event=None):
         """F11 全屏/窗口切换（attributes 返回 '1'/'0'，直接取非即可）"""
@@ -658,8 +664,14 @@ class App(tk.Tk):
             self._forfeit_if_playing()
         except Exception:                            # noqa: BLE001
             pass
-        # 更新任务在后台线程（下载/解压）。这里只置取消标志，不 join ——
-        # 解压到一半就强杀反而会留下半个文件；让它自然结束更安全。
+        # 后台下载/更新：已就绪 → 写「等本进程退出后覆盖、不自动重启」的 bat，
+        # 实现退出时自动安装；未下完 → 取消（下次启动自动重下）。
+        try:
+            self._bg_update_on_exit()
+        except Exception:                            # noqa: BLE001
+            pass
+        # 更新窗持有的任务（若与后台任务不同）只置取消标志，不 join ——
+        # 解压到一半强杀会留下半个文件；让它自然结束更安全。
         if getattr(self, "_update_task", None) is not None:
             self._update_task.cancel()
         if self.mp_link is not None:
@@ -3286,7 +3298,11 @@ class App(tk.Tk):
         btns = tk.Frame(win, bg=BG)
         btns.pack(pady=10)
 
-        task = net_update.UpdateTask(VERSION, auto_install=False)
+        # 后台已在下载/就绪时直接展示它的进度，别另起一个 checking 任务
+        bg = getattr(self, "_bg_task", None)
+        reuse = bg is not None and bg.state in (
+            "downloading", "verifying", "extracting", "done")
+        task = bg if reuse else net_update.UpdateTask(VERSION, auto_install=False)
         self._update_task = task
         # ⚠ 必须自己记 after id 并在关窗时 after_cancel：
         # tkinter 的 after 挂在**解释器**上，窗口销毁后仍会触发，回调里
@@ -3325,12 +3341,14 @@ class App(tk.Tk):
                 w.destroy()
 
         def do_download():
-            rebuild_buttons()
-            task.auto_install = True
-            task.state = "downloading"
-            task.progress = 0.0
-            threading.Thread(target=lambda: task._download_and_install(task.asset),
-                             daemon=True).start()
+            # 复用后台更新管理器：关掉更新窗后下载照常继续，
+            # 主菜单右上角显示进度，下完提示「退出时自动安装 / 立即重启」。
+            nonlocal task
+            bg = self._bg_update_start()
+            if bg is not None:
+                task = bg
+                self._update_task = bg
+                rebuild_buttons()
 
         def do_restart():
             # frozen onedir：把暂存的新版本目录交给 bat，退出后覆盖 exe 再重启。
@@ -3421,7 +3439,7 @@ class App(tk.Tk):
                 if state.get("phase") != "busy":
                     state["phase"] = "busy"
                     rebuild_buttons()
-                    tk.Button(btns, text=i18n.t("update_btn_cancel"), bg=BTN,
+                    tk.Button(btns, text=i18n.t("bg_update_on_exit"), bg=BTN,
                               fg=TEXT, font=FONT_S, bd=0, padx=12, pady=7,
                               cursor="hand2", command=close).pack()
             elif st == "done":
@@ -3445,7 +3463,8 @@ class App(tk.Tk):
             except tk.TclError:
                 stop_poll()
 
-        task.start()
+        if task is not getattr(self, "_bg_task", None):
+            task.start()
         if auto:
             # 静默检查：查完发现没有新版本就自己关掉，不打扰用户。
             # 有新版（state == "found"）就留着让用户决定；出错也静默关掉
@@ -3488,6 +3507,185 @@ class App(tk.Tk):
             win.destroy()
         except tk.TclError:
             pass
+
+    # ---------------- 后台下载 / 更新 ----------------
+
+    def _bg_update_ensure_bar(self):
+        """主菜单右上角轻量更新条（不存在时创建，主窗口销毁后不重建）"""
+        bar = getattr(self, "_bg_bar", None)
+        if bar is not None:
+            try:
+                if bar.winfo_exists():
+                    return bar
+            except tk.TclError:
+                pass
+        try:
+            if not self.winfo_exists():
+                return None
+        except tk.TclError:
+            return None
+        bar = tk.Frame(self, bg=PANEL_ALT, highlightbackground=GOLD,
+                       highlightthickness=1, padx=10, pady=6)
+        self._bg_bar = bar
+        row = tk.Frame(bar, bg=PANEL_ALT)
+        row.pack(fill="x")
+        self._bg_bar_lbl = tk.Label(row, text="", bg=PANEL_ALT, fg=GOLD,
+                                    font=FONT_S)
+        self._bg_bar_lbl.pack(side="left")
+        self._bg_bar_btn = tk.Button(row, text="", bg=BTN, fg=TEXT,
+                                     font=FONT_S, bd=0, padx=8, pady=2,
+                                     cursor="hand2",
+                                     command=self._bg_update_action)
+        self._bg_bar_btn.pack(side="right", padx=(8, 0))
+        track = tk.Frame(bar, bg=BG, height=4)
+        track.pack(fill="x", pady=(6, 0))
+        self._bg_bar_fill = tk.Frame(track, bg=SUCCESS, height=4)
+        self._bg_bar_fill.place(x=0, y=0, relwidth=0.0, relheight=1.0)
+        return bar
+
+    def _bg_update_hide(self):
+        """移除后台更新条与轮询定时器（幂等）"""
+        aid = getattr(self, "_bg_aid", None)
+        if aid:
+            try:
+                self.after_cancel(aid)
+            except (tk.TclError, ValueError):
+                pass
+            self._bg_aid = None
+        bar = getattr(self, "_bg_bar", None)
+        if bar is not None:
+            try:
+                if bar.winfo_exists():
+                    bar.destroy()
+            except tk.TclError:
+                pass
+            self._bg_bar = None
+
+    def _bg_update_start(self, auto=True):
+        """启动后台下载 + 校验 + 解压暂存（不弹窗、不阻塞主线程）。
+
+        · 启动时静默调用：发现新版本直接后台下载，主菜单右上角显示进度；
+          下完提示「退出时自动安装 / 立即重启」。
+        · 手动更新窗点「立即更新」也复用同一个任务：关窗后下载照样继续。
+        """
+        task = getattr(self, "_bg_task", None)
+        if task is not None and task.state in (
+                "checking", "found", "downloading", "verifying",
+                "extracting", "done"):
+            self._bg_update_ensure_bar()
+            self._bg_update_poll()
+            return task
+        task = net_update.UpdateTask(VERSION, auto_install=True)
+        self._bg_task = task
+        self._bg_ready = False
+        self._bg_toasted = False
+        if not task.start():
+            self._bg_task = None
+            return None
+        self._bg_update_ensure_bar()
+        self._bg_update_poll()
+        return task
+
+    def _bg_update_poll(self):
+        """定时把后台任务状态刷新到主菜单右上角（只在主菜单显示，不挡棋盘）"""
+        aid = getattr(self, "_bg_aid", None)
+        if aid:
+            try:
+                self.after_cancel(aid)
+            except (tk.TclError, ValueError):
+                pass
+            self._bg_aid = None
+        task = getattr(self, "_bg_task", None)
+        if task is None:
+            self._bg_update_hide()
+            return
+        try:
+            if not self.winfo_exists():
+                self._bg_update_hide()
+                return
+        except tk.TclError:
+            self._bg_update_hide()
+            return
+        st = task.state
+        if st in ("no_update", "error", "cancelled", "idle"):
+            self._bg_update_hide()
+            return
+        bar = self._bg_update_ensure_bar()
+        if bar is None:
+            return
+        ver = (task.info or {}).get("version", "?") if task.info else "?"
+        if st in ("checking", "found"):
+            text, btn = i18n.t("update_checking"), i18n.t("bg_update_cancel")
+        elif st in ("downloading", "verifying", "extracting"):
+            pct = int(task.progress * 100)
+            key = {"downloading": "bg_update_dl",
+                   "verifying": "bg_update_verify",
+                   "extracting": "bg_update_extract"}[st]
+            text, btn = i18n.t(key, ver=ver, done=pct), i18n.t("bg_update_cancel")
+        elif st == "done":
+            self._bg_ready = True
+            text, btn = (i18n.t("bg_update_ready", ver=ver),
+                         i18n.t("bg_update_restart"))
+        else:
+            self._bg_update_hide()
+            return
+        start = getattr(self, "start_frame", None)
+        show = False
+        if start is not None:
+            try:
+                show = bool(start.winfo_exists() and start.winfo_ismapped())
+            except tk.TclError:
+                show = False
+        try:
+            self._bg_bar_lbl.configure(text=text)
+            self._bg_bar_btn.configure(text=btn)
+            prog = 1.0 if st == "done" else max(0.0, min(1.0, task.progress))
+            self._bg_bar_fill.place_configure(relwidth=prog)
+            if show:
+                bar.place(relx=1.0, y=56, anchor="ne")
+            else:
+                bar.place_forget()
+        except tk.TclError:
+            self._bg_update_hide()
+            return
+        try:
+            self._bg_aid = self.after(250, self._bg_update_poll)
+        except tk.TclError:
+            self._bg_update_hide()
+
+    def _bg_update_action(self):
+        """后台更新条按钮：就绪时重启，下载中则取消"""
+        if self._bg_ready:
+            task = getattr(self, "_bg_task", None)
+            self._restart_after_update(staged=getattr(task, "staged_dir", None))
+        else:
+            task = getattr(self, "_bg_task", None)
+            if task is not None:
+                task.cancel()
+            self._bg_task = None
+            self._bg_ready = False
+            self._bg_update_hide()
+
+    def _bg_update_on_exit(self):
+        """退出游戏时：已下载就绪则安排自动覆盖安装（不重启），否则取消下载"""
+        self._bg_update_hide()
+        task = getattr(self, "_bg_task", None)
+        if task is None:
+            return
+        staged = getattr(task, "staged_dir", None)
+        if (self._bg_ready and getattr(sys, "frozen", False)
+                and staged and os.path.isdir(staged)):
+            bat = net_update.write_update_bat(pid=os.getpid(),
+                                              staged=staged, restart=False)
+            if bat:
+                try:
+                    os.startfile(bat)            # noqa: S606 — Windows 专用
+                except (OSError, AttributeError):
+                    pass
+        else:
+            task.cancel()
+        self._bg_task = None
+        self._bg_ready = False
 
     # ---------------- 可选音乐包 ----------------
 

@@ -406,6 +406,8 @@ def download_ex(asset, dest, progress=None, timeout=TIMEOUT_DL, want_sha="",
                 if on_verify:
                     try:
                         on_verify()
+                    except Cancelled:
+                        raise
                     except Exception:            # noqa: BLE001 — UI 回调不该拖垮下载
                         pass
                 got = _sha256_file(tmp)
@@ -652,7 +654,13 @@ class UpdateTask:
         self._stop.set()
 
     def _run(self):
+        if self._stop.is_set():
+            self.state = "cancelled"
+            return
         info = check_latest()
+        if self._stop.is_set():
+            self.state = "cancelled"
+            return
         if not info.get("ok"):
             self.state, self.message = "error", info.get("err", "")
             return
@@ -676,6 +684,9 @@ class UpdateTask:
 
     def _download_and_install(self, asset):
         import tempfile
+        if self._stop.is_set():
+            self.state = "cancelled"
+            return
         tmpdir = tempfile.mkdtemp(prefix="kards_update_")
         zpath = os.path.join(tmpdir, asset["name"] or "KARDS.zip")
         self.state, self.progress = "downloading", 0.0
@@ -687,40 +698,54 @@ class UpdateTask:
                 raise Cancelled()
 
         def on_verify():
+            if self._stop.is_set():
+                raise Cancelled()
             self.state, self.progress = "verifying", 1.0
 
-        ok, err, meta = download_ex(asset, zpath, progress=on_dl,
-                                    want_sha=self.checksum, on_verify=on_verify)
-        self.verified = bool(meta.get("verified"))
-        if not ok:
-            self.state, self.message = "error", f"下载失败：{err}"
-            self._cleanup(tmpdir)
-            return
-        self.state, self.progress = "extracting", 0.0
+        try:
+            ok, err, meta = download_ex(asset, zpath, progress=on_dl,
+                                        want_sha=self.checksum, on_verify=on_verify)
+            self.verified = bool(meta.get("verified"))
+            if not ok:
+                self.state = "cancelled" if self._stop.is_set() else "error"
+                self.message = "已取消" if self.state == "cancelled" else f"下载失败：{err}"
+                self.staged_dir = None
+                self._cleanup(tmpdir)
+                return
+            self.state, self.progress = "extracting", 0.0
 
-        def on_ex(done, total):
-            if total:
-                self.progress = min(0.99, done / total)
+            def on_ex(done, total):
+                if total:
+                    self.progress = min(0.99, done / total)
+                if self._stop.is_set():
+                    raise Cancelled()
 
-        # frozen onedir：解压到临时 staged，绝不能直接覆盖运行中的 exe。
-        # 源码运行：.py 不被锁，直接覆盖程序目录即可（保持原语义）。
-        frozen = needs_staged_install()
-        extract_to = self.target_dir
-        if frozen:
-            self.staged_dir = os.path.join(tmpdir, "staged")
-            extract_to = self.staged_dir
-        ok, err = extract_zip(zpath, extract_to, progress=on_ex)
-        if not ok:
-            self.state, self.message = "error", f"解压失败：{err}"
+            # frozen onedir：解压到临时 staged，绝不能直接覆盖运行中的 exe。
+            # 源码运行：.py 不被锁，直接覆盖程序目录即可（保持原语义）。
+            frozen = needs_staged_install()
+            extract_to = self.target_dir
+            if frozen:
+                self.staged_dir = os.path.join(tmpdir, "staged")
+                extract_to = self.staged_dir
+            ok, err = extract_zip(zpath, extract_to, progress=on_ex)
+            if not ok or self._stop.is_set():
+                self.state = "cancelled" if self._stop.is_set() else "error"
+                self.message = ("已取消" if self.state == "cancelled"
+                                else f"解压失败：{err}")
+                self.staged_dir = None
+                self._cleanup(tmpdir)
+                return
+            if frozen:
+                # staged 必须留在 tmpdir 里等 bat 覆盖；把 tmpdir 路径记下来，
+                # 但 _cleanup 不能直接删（那会删掉 staged）。改由 bat 删。
+                self._staged_root = tmpdir
+            else:
+                self._cleanup(tmpdir)
+        except Cancelled:
+            self.state, self.message = "cancelled", "已取消"
             self.staged_dir = None
             self._cleanup(tmpdir)
             return
-        if frozen:
-            # staged 必须留在 tmpdir 里等 bat 覆盖；把 tmpdir 路径记下来，
-            # 但 _cleanup 不能直接删（那会删掉 staged）。改由 bat 删。
-            self._staged_root = tmpdir
-        else:
-            self._cleanup(tmpdir)
         self.progress = 1.0
         self.state = "done"
         self.message = self.info["version"]
@@ -733,7 +758,7 @@ class UpdateTask:
             pass
 
 
-def write_update_bat(pid=None, exe=None, args=None, staged=None):
+def write_update_bat(pid=None, exe=None, args=None, staged=None, restart=True):
     """生成一个「等本进程退出 → 覆盖 → 重启」的批处理。
 
     更新**正在运行的 exe** 时，Windows 会锁住 exe 本身，直接覆盖会
@@ -785,14 +810,16 @@ def write_update_bat(pid=None, exe=None, args=None, staged=None):
             f')\r\n'
         )
 
-    content = (
-        wait
-        + f'cd /d "{exe_dir}"\r\n'
-        + copy
-        + f'start "" "{os.path.basename(exe)}"'
-        + (" " + " ".join(f'"{a}"' for a in args) if args else "")
-        + "\r\n"
-    )
+    # restart=False：退出时自动安装，只覆盖文件、不自动拉起新进程
+    # （下次玩家自己打开游戏就是新版，不会打断或强行重启）。
+    launch = ""
+    if restart:
+        launch = (
+            f'start "" "{os.path.basename(exe)}"'
+            + (" " + " ".join(f'"{a}"' for a in args) if args else "")
+            + "\r\n"
+        )
+    content = wait + f'cd /d "{exe_dir}"\r\n' + copy + launch
     try:
         with open(bat, "w", encoding="mbcs", errors="replace", newline="") as f:
             f.write(content)
