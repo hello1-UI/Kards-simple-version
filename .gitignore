@@ -72,3 +72,7 @@ cloud/kards_relay/*.db*
 
 # 宣传片渲染工具（本地下载的 ffmpeg，105MB，不入库）
 debug/_tools/
+
+# 本地演示 / 测试产生的玩家数据
+/checkin.json
+/profile.json

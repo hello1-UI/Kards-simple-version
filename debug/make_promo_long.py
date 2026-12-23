@@ -8,6 +8,7 @@
 用法
     python debug/make_promo_long.py            # 完整渲染 1920×1080@30fps → promo/KARDS_promo_3min.mp4
     python debug/make_promo_long.py --stills   # 额外导出验收帧到 promo/build/qa_long/ 与封面
+    python debug/make_promo_long.py --stills-only  # 只导验收帧与封面，不编码视频
     python debug/make_promo_long.py --fast     # 半分辨率快速预览 promo/build/preview_long.mp4
 配乐：debug/promo_audio.py 合成 → promo/build/soundtrack_3min.wav
 """
@@ -31,6 +32,8 @@ import promo_audio as PA
 
 FAST = "--fast" in sys.argv
 STILLS = "--stills" in sys.argv
+STILLS_ONLY = "--stills-only" in sys.argv
+STILLS = STILLS or STILLS_ONLY
 
 W, H, FPS = 1920, 1080, 30
 if FAST:
@@ -66,15 +69,15 @@ def add(key, dur, **kw):
 
 
 # ============================== 序 ==============================
-add("title", 7.0)
-add("menu", 6.0, img="debug/shots/theme_menu_frontline.png",
+add("title", 6.4)
+add("menu", 5.4, img="debug/shots/theme_menu_frontline.png",
     rect=(560, 80, 1290, 897), cap=("left", "序 · 主菜单", "五种玩法\n一个入口",
                                      "联机对战 · 人机练习 · 休闲\n休战大厅 · 战役"))
 
 # ============================== 第一幕 · 走进战场 ==============================
 add("ch1", 4.0, kind="chapter", act="第一幕", num="01", title="走进战场",
     sub="262 张卡牌 · 一套原版规则", bg="debug/shots/v3/01_常规.png")
-add("battle", 6.8, img="debug/shots/v3/01_常规.png",
+add("battle", 6.2, img="debug/shots/v3/01_常规.png",
     rect=(560, 86, 1290, 887), zoom_to=0.014,
     cap=("left", "01 · 对战棋盘", "还原原版战场",
          "指挥点、前线争夺、五类兵种\n逐卡对齐 KARDS 原版机制"))
@@ -86,7 +89,7 @@ add("illegal", 5.2, img="debug/shots/v3/15_指向_非法.png",
     rect=(560, 86, 1290, 887), zoom_to=0.04, pan=(0.40, 0.40, 0.34, 0.36),
     cap=("left", "01 · 规则校验", "非法目标\n即时拦下",
          "红色箭头标出非法目标\n不合规则的指令不会生效"))
-add("attack", 5.8, img="debug/shots/v3/13_指向_攻击.png",
+add("attack", 5.2, img="debug/shots/v3/13_指向_攻击.png",
     rect=(560, 86, 1290, 887), zoom_to=0.022, pan=(0.56, 0.54, 0.62, 0.58),
     cap=("left", "01 · 指令与指向", "拖出卡牌\n锁定目标",
          "步兵 · 坦克 · 炮兵 · 轰炸机\n闪击、警卫、协力、士气"))
@@ -111,10 +114,10 @@ add("victory", 5.0, img="debug/shots/v3/06_结算胜利.png",
 add("ch2", 4.0, kind="chapter", act="第二幕", num="02", title="十二场战役",
     sub="从波兰战役到冲绳战役", bg="promo/build/campaign_zh_fixed.png")
 CAM = "promo/build/campaign_zh_fixed.png"
-add("campaign", 7.0, img=CAM, rect=(606, 188, 1232, 693), zoom_to=0.026,
+add("campaign", 6.4, img=CAM, rect=(606, 188, 1232, 693), zoom_to=0.026,
     cap=("left", "02 · 战役模式", "12 场\n二战经典战役",
          "任选进攻或防守 · 固定卡组\n对手是 AI"))
-add("camp_detail", 5.4, img=CAM, rect=(606, 188, 1232, 693),
+add("camp_detail", 4.8, img=CAM, rect=(606, 188, 1232, 693),
     zoom_to=0.34, pan=(0.80, 0.57, 0.885, 0.535),
     cap=("left", "02 · 战役详情", "三块情报\n一目了然",
          "参战国家 · 历史背景 · 历史意义\n以及双方的固定阵容"))
@@ -155,7 +158,7 @@ add("hall_wait", 4.6, img="debug/shots/hall_v2/hall_05_wait.png",
 # ============================== 第四幕 · 个性与成长 ==============================
 add("ch4", 4.0, kind="chapter", act="第四幕", num="04", title="个性与成长",
     sub="主题 · 卡面 · 任务 · 段位", bg="debug/shots/theme_menu_frontline.png")
-add("gallery", 6.6, kind="gallery",
+add("gallery", 6.0, kind="gallery",
     cap=("left", "04 · 主题外观", "七套主题\n一键换装",
          "军绿 · 极地 · 沙场 · 日间\n还有钢蓝、冷钢、深夜"),
     items=[("debug/shots/theme_menu_frontline.png", "军绿", (126, 176, 122)),
@@ -189,21 +192,29 @@ add("rank", 4.5, img="promo/shots/04_rank.png",
 
 # ============================== 第五幕 · 持续进化 ==============================
 add("ch5", 4.0, kind="chapter", act="第五幕", num="05", title="持续进化",
-    sub="引擎 · 关键词 · 界面，一直在更新", bg="debug/shots/ui_v1820/01_menu.png")
-add("engine", 5.6, kind="features", bg="debug/shots/ui_v1820/01_menu.png",
-    cap=("left", "05 · 引擎升级", "更聪明的 AI\n更扎实的内核",
-         "评分式决策 · 胜率约 67%\n内核重构 · 缓存 · 日志落盘"),
+    sub="引擎 · 关键词 · 每日内容，一直在更新", bg="debug/shots/ui_v1830/01_menu.png")
+add("engine", 5.0, kind="features", bg="debug/shots/ui_v1830/01_menu.png",
+    cap=("left", "05 · 引擎升级", "更聪明的 AI\n更快的对局",
+         "评分式决策 · 胜率约 67%\n1.9× 提速 · 缓存 · 日志攒批"),
     items=[("智能 AI", "评分式决策取代启发式 · 胜率约 67%"),
            ("五个新关键词", "隐蔽 · 抑制 · 控制 · 情报X · 流亡"),
-           ("内核与性能", "部署逻辑拆分 · 卡库缓存 · 卡池 262 张")])
-add("kw_search", 5.6, kind="fitimg", img="debug/shots/ui_v1820/03_keyword_search.png",
+           ("内核与性能", "卡池 262 张 · bisect 抽样 · 1.9× 提速")])
+add("kw_search", 4.6, kind="fitimg", img="debug/shots/ui_v1820/03_keyword_search.png",
     box=(690, 86, 920, 900),
     cap=("left", "05 · 关键词", "34 条关键词\n随时可查",
          "关键词说明窗支持实时搜索\n原版关键词全部落地"))
-add("ui_v2", 5.2, kind="fitimg", img="debug/shots/ui_v1820/01_menu.png",
-    box=(680, 110, 960, 860), zoom_to=0.022,
-    cap=("left", "05 · 界面质感", "界面全面打磨",
-         "主菜单标题柔光 · 入口卡细节\n自绘细长滚动条全面替换"))
+add("checkin", 4.0, kind="fitimg", img="debug/shots/ui_v1830/02_checkin.png",
+    box=(690, 86, 1080, 820),
+    cap=("left", "05 · 每日签到", "7 天签到\n奖励逐日递增",
+         "60 → 300 金币\n第 7 天额外 +10 钻"))
+add("profile", 4.0, kind="fitimg", img="debug/shots/ui_v1830/04_profile_ach.png",
+    box=(690, 86, 1080, 820),
+    cap=("left", "05 · 成就与记录", "19 个成就\n战绩一目了然",
+         "四组成就实时算进度\n最近 30 场自动留档"))
+add("deckcode", 4.0, kind="fitimg", img="debug/shots/ui_v1830/07_share.png",
+    box=(690, 86, 1080, 820),
+    cap=("left", "05 · 卡组分享码", "一行短码\n分享卡组",
+         "约 140 字符一键复制\n粘贴整段文字也能导入"))
 
 # ============================== 尾声 · 三语与开源 ==============================
 add("ch6", 4.0, kind="chapter", act="尾声", num="06", title="三语与开源",
@@ -216,10 +227,10 @@ add("lang_ja", 5.0, img="debug/shots/campaign_ja_03_detail.png",
     rect=(566, 100, 1280, 853), zoom_to=0.02,
     cap=("left", "05 · 多语言", "日本語にも対応",
          "三语界面\n同一套游戏体验"))
-add("numbers", 5.8, kind="numbers",
+add("numbers", 5.2, kind="numbers",
     tag="06 · 内容一览", head="一个免费开源的桌面卡牌游戏",
     items=[("262", "张卡牌"), ("12", "场战役"), ("34", "条关键词"), ("7", "套主题"), ("3", "种语言")])
-add("outro", 9.6)
+add("outro", 9.2)
 
 # 场景起始时间
 T_START = {}
@@ -556,7 +567,7 @@ def render_title(t):
         draw_tracked(d, cx, py + ph / 2, "3 分钟完整版", F(30), GA(C_GOLD, a), tracking=6 * U)
     a = ease_out((t - 2.25) / 0.6)
     if a > 0.01:
-        draw_tracked(d, cx, 968 * U, "v1.8.1.1  ·  Windows 桌面端  ·  完整介绍", F(24), GA(C_MUTE, a), tracking=3 * U)
+        draw_tracked(d, cx, 968 * U, "v1.8.2.1  ·  Windows 桌面端  ·  完整介绍", F(24), GA(C_MUTE, a), tracking=3 * U)
     return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
 
@@ -807,7 +818,7 @@ def render_outro(t):
                      rgba(C_GOLD, a), tracking=1 * U)
     a = ease_out((t - 1.75) / 0.6)
     if a > 0.01:
-        draw_tracked(d, cx, 808 * U, "v1.8.1.1  ·  2026-12  ·  3 分钟完整版", F(26), rgba(C_MUTE, a), tracking=3 * U)
+        draw_tracked(d, cx, 808 * U, "v1.8.2.1  ·  2026-12  ·  3 分钟完整版", F(26), rgba(C_MUTE, a), tracking=3 * U)
     # 更新节奏声明（金色，位于版本号下方）
     a = ease_out((t - 2.05) / 0.6)
     if a > 0.01:
@@ -901,7 +912,8 @@ def main():
     n_frames = int(round(TOTAL * FPS))
     print(f"  总时长 {TOTAL:.2f}s  ({n_frames} 帧 @ {FPS}fps, {W}x{H})", flush=True)
     prepare_assets()
-    build_audio()
+    if not STILLS_ONLY:
+        build_audio()
 
     qa_times = []
     if STILLS:
@@ -917,6 +929,17 @@ def main():
         qa_times.append(("_title_early", 1.1))
         qa_times.append(("_poster", 2.8))
         qa_times.append(("_chapterA", T_START["ch1"] + 2.0))
+
+    if STILLS_ONLY:
+        os.makedirs(QA_DIR, exist_ok=True)
+        for name, tt in qa_times:
+            img = frame_at(tt)
+            p = os.path.join(QA_DIR, name + ".png")
+            img.save(p)
+            if name == "_poster":
+                img.save(os.path.join(ROOT, "promo", "KARDS_promo_3min_cover.png"))
+        print(f"[stills-only] 验收帧 {len(qa_times)} 张 -> {QA_DIR}")
+        return
 
     cmd = [FFMPEG, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", WAV,
