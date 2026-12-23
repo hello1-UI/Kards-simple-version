@@ -52,6 +52,8 @@ EXPECT = {
     "l": "on_hall",
     "c": "on_campaign",
     "v": "open_update_dialog",
+    "n": "open_checkin_dialog",
+    "b": "open_profile_dialog",
 }
 
 
@@ -78,7 +80,7 @@ def headless():
     print("1. 键位表（主菜单快捷键 14 个）")
     import KARDS as gui
     table = gui.App.HOTKEYS
-    check("14 个键齐全", len(table) == 14, len(table))
+    check("16 个键齐全", len(table) == 16, len(table))
     missing = {k: v for k, v in EXPECT.items() if table.get(k) != v}
     check("每个键指向的处理函数与需求一致", not missing, missing)
     bad = {k: v for k, v in table.items() if not callable(getattr(gui.App, v, None))}
@@ -146,8 +148,8 @@ def gui_tests():
             hit = [t for t in txt if t in ("F", "G", "H", "L", "C")]
             got.extend(hit)
         check("入口卡带 F/G/H/L/C 角标", sorted(got) == ["C", "F", "G", "H", "L"], got)
-        check("工具条带 Q/W/E/R/T/Y 字母",
-              {"Q", "W", "E", "R", "T", "Y"} <= set(labels),
+        check("工具条带 Q/W/E/R/T/Y/B/N 字母",
+              {"Q", "W", "E", "R", "T", "Y", "B", "N"} <= set(labels),
               [x for x in labels if len(x) == 1])
 
         # ---- 分发 ----

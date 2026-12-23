@@ -228,7 +228,10 @@ def main():
         app._game_online = True
         app.finish(winner=p1)
         check("结算失败不崩且提示", any("未送达" in x for x in logs[-4:]), logs[-4:])
-        check("结算失败不显示段位行", cap.get("line") == "", cap)
+        _line = cap.get("line") or ""
+        check("结算失败不显示段位行",
+              _line == "" or _line.startswith(i18n.t("ach_new").split("{")[0]),
+              cap)
     finally:
         try:
             app.destroy()

@@ -741,6 +741,13 @@ def _purge_local(name):
         _quests.purge(name)
     except Exception:                        # noqa: BLE001
         pass
+    # 每日签到 / 成就与对局记录（同样按 wallet 键归户）
+    for _modname in ("kards_checkin", "kards_achievements"):
+        try:
+            _mod = __import__(_modname)
+            _mod.purge(name)
+        except Exception:                    # noqa: BLE001
+            pass
     # 战役解锁状态（按 wallet 键归户）
     try:
         _purge_campaign(name)

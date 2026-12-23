@@ -12,8 +12,11 @@
 """
 import os
 import sys
+import tempfile
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+# 隔离数据目录：结算会写成就 / 对局记录（profile.json），绝不碰真实存档
+os.environ.setdefault("KARDS_DATA_DIR", tempfile.mkdtemp(prefix="kards_finish_"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.argv.append("--no-fullscreen")            # 测试不进全屏
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -77,6 +80,13 @@ def main():
         print(f"      异常: {exc!r}")
     check("check_over→finish 不抛 UnboundLocalError", ok)
     check("胜方=我 → 奖励按 win 结算", REC and REC[-1] == "win", str(REC))
+    hs = gui.achievements.history(None, limit=5)
+    check("结算写入对局记录（1 条 / 胜 / 人机 / 德国 vs 苏联）",
+          len(hs) == 1 and hs[0]["result"] == "win" and hs[0]["mode"] == "ai"
+          and hs[0]["nation"] == "德国" and hs[0]["opp_nation"] == "苏联", hs[:1])
+    check("结算推进成就（首战告捷解锁）",
+          any(r["id"] == "first_win" and r["done"]
+              for r in gui.achievements.list_achievements(None)))
     app.destroy()
 
     print("-- 2. AI 投降（finish(winner=...) 直传，崩溃点 1）--")

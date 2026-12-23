@@ -208,12 +208,14 @@ if has_tk:
     app._campaign_id = "stalingrad"
     app.game = make_finished_game(True)
     app.finish()
-    check("战役胜利结算文案", captured.get("rank_line") == I.t("campaign_result_win"),
+    check("战役胜利结算文案",
+          (captured.get("rank_line") or "").startswith(I.t("campaign_result_win")),
           repr(captured.get("rank_line")))
     app._finishing = False
     app.game = make_finished_game(False)
     app.finish()
-    check("战役失败结算文案", captured.get("rank_line") == I.t("campaign_result_lose"),
+    check("战役失败结算文案",
+          (captured.get("rank_line") or "").startswith(I.t("campaign_result_lose")),
           repr(captured.get("rank_line")))
 
     app.show_end_animation = orig_end

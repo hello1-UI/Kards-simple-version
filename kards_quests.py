@@ -236,6 +236,12 @@ def claim(name, qid):
     d[k] = st
     _save(d)
     account.currency_add(gold=row["gold"], name=name)
+    # 顺带推进「任务达人」成就（延迟导入避免循环；失败不影响领奖）
+    try:
+        import kards_achievements as _ach
+        _ach.record_quest(name=name)
+    except Exception:                              # noqa: BLE001
+        pass
     return row["gold"], None
 
 

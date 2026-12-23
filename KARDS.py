@@ -46,6 +46,9 @@ import kards_musicpack as musicpack
 import kards_shop as shop
 import kards_quests as quests
 import kards_campaign as campaign
+import kards_checkin as checkin
+import kards_achievements as achievements
+import kards_deckcode as deckcode
 # 配色/字体清单的唯一真源（与 kards_board.py 共用，别再抄第二份）
 import kards_theme as theme
 from kards_theme import (BG, BG_ALT, PANEL, PANEL_ALT, CARD_BG, CARD_DIM,
@@ -959,7 +962,7 @@ class App(tk.Tk):
         """
         box = tk.Frame(parent, bg=BG)
         btn = tk.Button(box, text=text, command=command, bg=BTN, fg=TEXT,
-                        font=FONT_S, bd=0, padx=12, pady=6, cursor="hand2",
+                        font=FONT_S, bd=0, padx=10, pady=6, cursor="hand2",
                         activebackground=BTN_HOVER, activeforeground=TEXT)
         btn.pack()
         tk.Label(box, text=key, bg=BG, fg=MUTE,
@@ -985,6 +988,8 @@ class App(tk.Tk):
         "l": "on_hall",                 # 休战大厅（走动场景）
         "c": "on_campaign",             # 战役
         "v": "open_update_dialog",      # 版本 / 检查更新
+        "n": "open_checkin_dialog",     # 每日签到
+        "b": "open_profile_dialog",     # 成就与对局记录
     }
 
     def _practice_entry(self):
@@ -1161,27 +1166,35 @@ class App(tk.Tk):
         right.pack(side="right")
         # 工具条按钮统一走 _chip()：按钮下面挂一个 8px 的快捷键字母。
         # 文案里塞 "(Q)" 会显脏，独立一行小字既能对齐又一眼扫得到。
-        self.music_box, self.music_btn = self._chip(
-            right, self._music_btn_text(), self._toggle_music, "Y")
-        self.music_box.pack(side="right")
+        # ⚠ 9 个入口排成两行：单行在 1024 小屏（尤其日文/英文长文案）会被挤出屏幕。
+        r1 = tk.Frame(right, bg=BG)
+        r1.pack(anchor="e")
+        r2 = tk.Frame(right, bg=BG)
+        r2.pack(anchor="e", pady=(4, 0))
+        self.checkin_box, self.checkin_btn = self._chip(
+            r1, i18n.t("btn_checkin"), self.open_checkin_dialog, "N")
+        self.profile_box, self.profile_btn = self._chip(
+            r1, i18n.t("btn_profile"), self.open_profile_dialog, "B")
         self.quest_box, self.quest_btn = self._chip(
-            right, i18n.t("btn_quests"), self.open_quests_dialog, "T")
-        self.quest_box.pack(side="right", padx=(0, 8))
+            r1, i18n.t("btn_quests"), self.open_quests_dialog, "T")
         self.shop_box, _ = self._chip(
-            right, i18n.t("btn_shop"), self.open_shop_dialog, "R")
-        self.shop_box.pack(side="right", padx=(0, 8))
+            r1, i18n.t("btn_shop"), self.open_shop_dialog, "R")
         self.rank_box, _ = self._chip(
-            right, i18n.t("btn_rank"), self.open_rank_dialog, "E")
-        self.rank_box.pack(side="right", padx=(0, 8))
-        self.theme_box, _ = self._chip(
-            right, i18n.t("btn_theme"), self._home_theme_switch, "W")
-        self.theme_box.pack(side="right", padx=(0, 8))
-        self.settings_box, _ = self._chip(
-            right, i18n.t("btn_settings"), self.open_start_settings, "Q")
-        self.settings_box.pack(side="right", padx=(0, 8))
+            r1, i18n.t("btn_rank"), self.open_rank_dialog, "E")
+        for _b in (self.checkin_box, self.profile_box, self.quest_box,
+                   self.shop_box, self.rank_box):
+            _b.pack(side="left", padx=(0, 6))
         self.update_box, _ = self._chip(
-            right, i18n.t("btn_check_update"), self.open_update_dialog, "V")
-        self.update_box.pack(side="right", padx=(0, 8))
+            r2, i18n.t("btn_check_update"), self.open_update_dialog, "V")
+        self.settings_box, _ = self._chip(
+            r2, i18n.t("btn_settings"), self.open_start_settings, "Q")
+        self.theme_box, _ = self._chip(
+            r2, i18n.t("btn_theme"), self._home_theme_switch, "W")
+        self.music_box, self.music_btn = self._chip(
+            r2, self._music_btn_text(), self._toggle_music, "Y")
+        for _b in (self.update_box, self.settings_box, self.theme_box,
+                   self.music_box):
+            _b.pack(side="left", padx=(0, 6))
 
         # ---- 标题区 ----
         hero = tk.Frame(self.start_frame, bg=BG)
@@ -1351,6 +1364,8 @@ class App(tk.Tk):
             self._refresh_currency_lbl()
             self._refresh_avatar()
             self._refresh_quest_btn()
+            self._refresh_checkin_btn()
+            self._refresh_profile_btn()
         except tk.TclError:
             pass
 
@@ -1971,6 +1986,518 @@ class App(tk.Tk):
         refresh()
         messagebox.showinfo(i18n.t("quest_title"),
                             i18n.t("quest_claimed_toast", n=gold))
+
+    # ---------------- 每日签到 ----------------
+    def _refresh_checkin_btn(self):
+        """签到按钮：今天还没签时加一个金色圆点。"""
+        btn = getattr(self, "checkin_btn", None)
+        if btn is None:
+            return
+        try:
+            if not btn.winfo_exists():
+                return
+            can = False
+            try:
+                can = checkin.available(self.account)
+            except Exception:                          # noqa: BLE001
+                can = False
+            btn.configure(text=i18n.t("btn_checkin") + ("  ●" if can else ""),
+                          fg=GOLD if can else TEXT)
+        except tk.TclError:
+            pass
+
+    def open_checkin_dialog(self):
+        """每日签到：7 天一轮的奖励卡片 + 今日领取按钮。"""
+        for w in self.winfo_children():
+            if isinstance(w, tk.Toplevel) and getattr(w, "role", "") == "checkin":
+                w.lift()
+                return w
+        win = tk.Toplevel(self)
+        win.role = "checkin"
+        win.title(i18n.t("checkin_title"))
+        win.configure(bg=BG)
+        fit_geometry(win, "780x478")
+        win.minsize(720, 450)
+        win.transient(self)
+
+        tk.Label(win, text=i18n.t("checkin_title"), bg=BG, fg=TEXT,
+                 font=FONT_XL).pack(pady=(18, 2))
+        tk.Label(win, text=i18n.t("checkin_sub"), bg=BG, fg=DIM,
+                 font=FONT_S).pack()
+        orn = tk.Canvas(win, width=220, height=5, bg=BG,
+                        highlightthickness=0, bd=0)
+        orn.create_rectangle(0, 1, 56, 3, fill=theme.mix(ACCENT, BG, 0.50),
+                             outline="")
+        orn.create_rectangle(62, 0, 158, 4, fill=ACCENT, outline="")
+        orn.create_rectangle(164, 1, 220, 3, fill=theme.mix(ACCENT, BG, 0.50),
+                             outline="")
+        orn.pack(pady=(10, 4))
+
+        head = tk.Frame(win, bg=BG)
+        head.pack(fill="x", padx=30, pady=(8, 0))
+        streak_lbl = tk.Label(head, text="", bg=BG, fg=GOLD,
+                              font=(FONT_FAMILY, 13, "bold"))
+        streak_lbl.pack(side="left")
+        total_lbl = tk.Label(head, text="", bg=BG, fg=DIM, font=FONT_S)
+        total_lbl.pack(side="right")
+
+        cards_holder = tk.Frame(win, bg=BG)
+        cards_holder.pack(pady=(12, 0))
+
+        foot = tk.Frame(win, bg=BG)
+        foot.pack(fill="x", padx=30, pady=(14, 0))
+        hint_lbl = tk.Label(foot, text=i18n.t("checkin_hint"), bg=BG, fg=MUTE,
+                            font=FONT_S, wraplength=360, justify="left")
+        hint_lbl.pack(side="left")
+        claim_btn = tk.Button(foot, text=i18n.t("checkin_claim"), bg=SUCCESS,
+                              fg=TEXT, activebackground=SUCCESS_HOVER,
+                              activeforeground=TEXT, font=FONT_B, bd=0,
+                              highlightthickness=0, padx=26, pady=9,
+                              cursor="hand2")
+        claim_btn.pack(side="right")
+
+        def day_card(parent, row, done_today):
+            d = row["day"]
+            st = row["state"]
+            is_today = (st == "today")
+            claimed = (st == "claimed") or (is_today and done_today)
+            if is_today and not done_today:
+                bg = theme.mix(ACCENT, PANEL, 0.80)
+                hl, bw = ACCENT, 2
+            elif claimed:
+                bg = theme.mix(SUCCESS, PANEL, 0.86)
+                hl, bw = theme.mix(SUCCESS, BORDER, 0.45), 1
+            else:
+                bg = PANEL
+                hl, bw = BORDER, 1
+            f = tk.Frame(parent, bg=bg, width=90, height=132,
+                         highlightthickness=bw, highlightbackground=hl,
+                         highlightcolor=hl)
+            f.pack(side="left", padx=5)
+            f.pack_propagate(False)
+            tk.Label(f, text=i18n.t("checkin_day", n=d), bg=bg,
+                     fg=TEXT if is_today else DIM, font=FONT_S
+                     ).pack(pady=(9, 0))
+            tk.Label(f, text=str(row["gold"]), bg=bg,
+                     fg=GOLD if not claimed else MUTE,
+                     font=(FONT_FAMILY, 20, "bold")).pack(pady=(6, 0))
+            tk.Label(f, text=i18n.t("checkin_unit_gold"), bg=bg, fg=DIM,
+                     font=FONT_S).pack()
+            if row["diamonds"]:
+                tk.Label(f, text=i18n.t("checkin_plus_diamond",
+                                        n=row["diamonds"]),
+                         bg=bg, fg=INFO, font=(FONT_FAMILY, 9, "bold")
+                         ).pack(pady=(2, 0))
+            if claimed:
+                mark, mcol = i18n.t("checkin_claimed"), SUCCESS
+            elif is_today:
+                mark, mcol = i18n.t("checkin_today"), ACCENT_FG
+            else:
+                mark, mcol = "·", MUTE
+            tk.Label(f, text=mark, bg=bg, fg=mcol,
+                     font=(FONT_FAMILY, 9, "bold")).pack(side="bottom",
+                                                         pady=(0, 8))
+
+        def refresh():
+            try:
+                for ch in cards_holder.winfo_children():
+                    ch.destroy()
+            except tk.TclError:
+                return
+            st = checkin.status(self.account)
+            for row in st["rows"]:
+                day_card(cards_holder, row, st["done"])
+            if st["streak"] > 0:
+                streak_lbl.configure(text=i18n.t("checkin_streak",
+                                                 n=st["streak"]), fg=GOLD)
+            else:
+                streak_lbl.configure(text=i18n.t("checkin_streak_zero"),
+                                     fg=DIM)
+            total_lbl.configure(text=i18n.t("checkin_total",
+                                            n=st["claimed_total"]))
+            if st["done"]:
+                claim_btn.configure(text=i18n.t("checkin_done_today"),
+                                    state="disabled", bg=BTN, fg=DIM,
+                                    cursor="arrow")
+                nxt = (st["day"] % checkin.CYCLE) + 1
+                hint_lbl.configure(text=i18n.t("checkin_next", n=nxt))
+            else:
+                claim_btn.configure(text=i18n.t("checkin_claim"),
+                                    state="normal", bg=SUCCESS, fg=TEXT,
+                                    cursor="hand2")
+                hint_lbl.configure(text=i18n.t("checkin_hint"))
+                bind_hover(claim_btn)
+
+        def do_claim():
+            info, err = checkin.claim(self.account)
+            if err:
+                messagebox.showinfo(i18n.t("checkin_title"), i18n.t(err),
+                                    parent=win)
+                refresh()
+                return
+            self._refresh_currency_lbl()
+            self._refresh_checkin_btn()
+            self._refresh_profile_btn()
+            refresh()
+            msg = i18n.t("checkin_ok", day=info["day"], gold=info["gold"])
+            if info["diamonds"]:
+                msg += i18n.t("checkin_ok_diamond", n=info["diamonds"])
+            messagebox.showinfo(i18n.t("checkin_ok_title"), msg, parent=win)
+
+        claim_btn.configure(command=do_claim)
+        close = tk.Button(win, text=i18n.t("btn_close"), bg=BTN, fg=TEXT,
+                          font=FONT_B, bd=0, padx=22, pady=7, cursor="hand2",
+                          activebackground=BTN_HOVER, activeforeground=TEXT,
+                          command=win.destroy)
+        close.pack(pady=(14, 14))
+        bind_hover(close)
+        refresh()
+        win.bind("<Escape>", lambda e: win.destroy())
+        return win
+
+    # ---------------- 成就与对局记录 ----------------
+    def _refresh_profile_btn(self):
+        """成就按钮：有已完成未领取的奖励时加金色圆点。"""
+        btn = getattr(self, "profile_btn", None)
+        if btn is None:
+            return
+        try:
+            if not btn.winfo_exists():
+                return
+            n = 0
+            try:
+                n = achievements.claimable(self.account)
+            except Exception:                          # noqa: BLE001
+                n = 0
+            btn.configure(text=i18n.t("btn_profile") + ("  ●" if n > 0 else ""),
+                          fg=GOLD if n > 0 else TEXT)
+        except tk.TclError:
+            pass
+
+    def open_profile_dialog(self):
+        """成就与对局记录：顶部战绩摘要 + 「成就 / 对局记录」两个页签。"""
+        for w in self.winfo_children():
+            if isinstance(w, tk.Toplevel) and getattr(w, "role", "") == "profile":
+                w.lift()
+                return w
+        win = tk.Toplevel(self)
+        win.role = "profile"
+        win.title(i18n.t("ach_title"))
+        win.configure(bg=BG)
+        fit_geometry(win, "930x750")
+        win.minsize(850, 620)
+        win.transient(self)
+
+        tk.Label(win, text=i18n.t("ach_title"), bg=BG, fg=TEXT,
+                 font=FONT_XL).pack(pady=(16, 2))
+
+        def summary_text():
+            st = achievements.stats(self.account)
+            parts = [
+                i18n.t("stat_games") + " " + str(st["games"]),
+                i18n.t("stat_wins") + " " + str(st["wins"]),
+                i18n.t("stat_winrate") + " " + str(st["win_rate"]) + "%",
+                i18n.t("stat_best_streak") + " " + str(st["best_streak"]),
+                i18n.t("stat_online") + " " + str(st["online_games"]),
+                i18n.t("stat_campaign") + " " + str(len(st["campaign_clears"])),
+                i18n.t("stat_checkin") + " " + str(st["checkins"]),
+            ]
+            return "   ·   ".join(parts)
+
+        stat_lbl = tk.Label(win, text=summary_text(), bg=BG, fg=DIM,
+                            font=FONT_S)
+        stat_lbl.pack(pady=(2, 8))
+
+        tabs = tk.Frame(win, bg=BG)
+        tabs.pack()
+        content = tk.Frame(win, bg=BG)
+        content.pack(fill="both", expand=True, padx=18, pady=(10, 0))
+
+        state = {"tab": "ach", "btns": {}}
+
+        def make_scroll(parent):
+            outer = tk.Frame(parent, bg=BG)
+            outer.pack(fill="both", expand=True)
+            canvas = tk.Canvas(outer, bg=BG, highlightthickness=0, bd=0)
+            bar = SlimScrollbar(outer, command=canvas.yview, bg=BG, width=8)
+            inner = tk.Frame(canvas, bg=BG)
+            inner.bind("<Configure>",
+                       lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+            canvas.configure(yscrollcommand=bar.set)
+            canvas.pack(side="left", fill="both", expand=True)
+            bar.pack(side="right", fill="y", padx=(4, 0))
+            cw = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+            def _fit(_e=None):
+                try:
+                    w = max(300, canvas.winfo_width())
+                    canvas.itemconfigure(cw, width=w)
+                except tk.TclError:
+                    pass
+            canvas.bind("<Configure>", _fit)
+
+            def on_wheel(e):
+                try:
+                    canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
+                except tk.TclError:
+                    pass
+            canvas.bind_all("<MouseWheel>", on_wheel)
+            return canvas, inner
+
+        def progress_bar(parent, frac, done):
+            cvs = tk.Canvas(parent, height=6, bg=BORDER,
+                            highlightthickness=0, bd=0)
+            cvs.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+            def paint(event=None, c=cvs, p=frac, d=done):
+                try:
+                    c.delete("all")
+                    w = max(1, c.winfo_width())
+                    c.create_rectangle(0, 0, int(w * p), 6,
+                                       fill=SUCCESS if d else ACCENT,
+                                       outline="")
+                except tk.TclError:
+                    pass
+            cvs.bind("<Configure>", paint)
+            return cvs
+
+        def do_claim(aid):
+            got, err = achievements.claim(self.account, aid)
+            if err:
+                messagebox.showinfo(i18n.t("ach_title"), i18n.t(err),
+                                    parent=win)
+                return
+            self._refresh_currency_lbl()
+            self._refresh_profile_btn()
+            dia = (i18n.t("ach_toast_dia", n=got["diamonds"])
+                   if got["diamonds"] else "")
+            messagebox.showinfo(i18n.t("ach_title"),
+                                i18n.t("ach_toast", gold=got["gold"], dia=dia),
+                                parent=win)
+            show_tab(state["tab"])
+
+        def render_ach():
+            _canvas, inner = make_scroll(content)
+            rows = achievements.list_achievements(self.account,
+                                                  i18n.get_lang())
+            n_done = sum(1 for r in rows if r["done"])
+            n_claim = sum(1 for r in rows if r["done"] and not r["claimed"])
+            tk.Label(inner, text=i18n.t("ach_summary", done=n_done,
+                                        total=len(rows), n=n_claim),
+                     bg=BG, fg=GOLD, font=FONT_S).pack(anchor="w",
+                                                       pady=(0, 2))
+            last_group = None
+            for r in rows:
+                if r["group"] != last_group:
+                    last_group = r["group"]
+                    gh = tk.Frame(inner, bg=BG)
+                    gh.pack(fill="x", pady=(10, 4))
+                    tk.Frame(gh, bg=GOLD, width=3, height=15).pack(side="left")
+                    tk.Label(gh, text=i18n.t(r["group_key"]), bg=BG, fg=GOLD,
+                             font=(FONT_FAMILY, 12, "bold")
+                             ).pack(side="left", padx=(8, 0))
+                card = tk.Frame(inner, bg=PANEL, padx=10, pady=8)
+                card.pack(fill="x", pady=2)
+                if r["done"] and not r["claimed"]:
+                    scol = GOLD
+                elif r["done"]:
+                    scol = theme.mix(SUCCESS, PANEL, 0.35)
+                else:
+                    scol = BORDER
+                tk.Frame(card, bg=scol, width=3).pack(side="left", fill="y")
+
+                mid = tk.Frame(card, bg=PANEL)
+                mid.pack(side="left", fill="x", expand=True, padx=(10, 10))
+                top = tk.Frame(mid, bg=PANEL)
+                top.pack(fill="x")
+                tk.Label(top, text=r["name"], bg=PANEL,
+                         fg=TEXT if not r["claimed"] else DIM,
+                         font=FONT_B).pack(side="left")
+                tk.Label(top, text=r["desc"], bg=PANEL, fg=DIM, font=FONT_S
+                         ).pack(side="left", padx=(10, 0))
+                bar_row = tk.Frame(mid, bg=PANEL)
+                bar_row.pack(fill="x", pady=(6, 0))
+                frac = (1.0 if r["done"] else
+                        (r["progress"] / float(r["target"]) if r["target"] else 0.0))
+                progress_bar(bar_row, frac, r["done"])
+                tk.Label(bar_row, text="%d/%d" % (r["progress"], r["target"]),
+                         bg=PANEL, fg=SUCCESS if r["done"] else DIM,
+                         font=FONT_S).pack(side="right")
+
+                right = tk.Frame(card, bg=PANEL)
+                right.pack(side="right")
+                reward_txt = i18n.t("quest_reward", n=r["gold"])
+                if r["diamonds"]:
+                    reward_txt += "  " + i18n.t("checkin_plus_diamond",
+                                                n=r["diamonds"])
+                tk.Label(right, text=reward_txt, bg=PANEL, fg=GOLD,
+                         font=FONT_S).pack(anchor="e")
+                if r["claimed"]:
+                    tk.Label(right, text=i18n.t("ach_claimed"), bg=PANEL,
+                             fg=MUTE, font=FONT_S).pack(anchor="e", pady=(4, 0))
+                elif r["done"]:
+                    b = tk.Button(right, text=i18n.t("ach_claim"), bg=SUCCESS,
+                                  fg=TEXT, activebackground=SUCCESS_HOVER,
+                                  activeforeground=TEXT, font=FONT_S, bd=0,
+                                  padx=14, pady=4, cursor="hand2",
+                                  command=lambda aid=r["id"]: do_claim(aid))
+                    b.pack(anchor="e", pady=(4, 0))
+                    bind_hover(b)
+                else:
+                    tk.Label(right, text=i18n.t("ach_in_progress"), bg=PANEL,
+                             fg=MUTE, font=FONT_S).pack(anchor="e", pady=(4, 0))
+
+        def render_history():
+            _canvas, inner = make_scroll(content)
+            hs = achievements.history(self.account, limit=30)
+            tk.Label(inner, text=i18n.t("hist_count", n=len(hs)), bg=BG,
+                     fg=DIM, font=FONT_S).pack(anchor="w", pady=(0, 4))
+            if not hs:
+                tk.Label(inner, text=i18n.t("hist_empty"), bg=BG, fg=DIM,
+                         font=FONT).pack(pady=30)
+                return
+            mode_keys = {"online": "hist_mode_online", "ai": "hist_mode_ai",
+                         "casual": "hist_mode_casual",
+                         "campaign": "hist_mode_campaign"}
+            for h in hs:
+                res = h.get("result", "lose")
+                if res == "win":
+                    tag, col = i18n.t("hist_win"), SUCCESS
+                elif res == "draw":
+                    tag, col = i18n.t("hist_draw"), DIM
+                else:
+                    tag, col = i18n.t("hist_lose"), DANGER
+                card = tk.Frame(inner, bg=PANEL, padx=10, pady=7)
+                card.pack(fill="x", pady=2)
+                tk.Frame(card, bg=col, width=3).pack(side="left", fill="y")
+                tk.Label(card, text=tag, bg=PANEL, fg=col, font=FONT_B,
+                         width=4, anchor="w").pack(side="left", padx=(8, 6))
+                tk.Label(card, text=i18n.t(mode_keys.get(h.get("mode"),
+                                                         "hist_mode_ai")),
+                         bg=PANEL, fg=TEXT, font=FONT_S).pack(side="left")
+                vs = "%s  vs  %s" % (h.get("nation") or "?",
+                                     h.get("opp_nation") or "?")
+                tk.Label(card, text=vs, bg=PANEL, fg=DIM, font=FONT_S
+                         ).pack(side="left", padx=(12, 0))
+                tk.Label(card, text=i18n.t("hist_hq", a=h.get("my_hq", 0),
+                                           b=h.get("opp_hq", 0)),
+                         bg=PANEL, fg=DIM, font=FONT_S).pack(side="left",
+                                                             padx=(12, 0))
+                extra = []
+                if h.get("opponent"):
+                    extra.append(i18n.t("hist_opponent", name=h["opponent"]))
+                if h.get("forfeit"):
+                    extra.append(i18n.t("hist_forfeit"))
+                if extra:
+                    tk.Label(card, text="  ·  ".join(extra), bg=PANEL,
+                             fg=MUTE, font=FONT_S).pack(side="left",
+                                                        padx=(12, 0))
+                try:
+                    tstr = time.strftime("%m-%d %H:%M",
+                                         time.localtime(int(h.get("ts") or 0)))
+                except Exception:                      # noqa: BLE001
+                    tstr = ""
+                tk.Label(card, text=tstr, bg=PANEL, fg=MUTE, font=FONT_S
+                         ).pack(side="right")
+
+        def show_tab(name):
+            state["tab"] = name
+            for ch in content.winfo_children():
+                ch.destroy()
+            for k, b in state["btns"].items():
+                if k == name:
+                    b.configure(bg=PRIMARY, fg=PRIMARY_FG,
+                                activebackground=PRIMARY_HOVER,
+                                activeforeground=PRIMARY_FG)
+                else:
+                    b.configure(bg=BTN, fg=TEXT,
+                                activebackground=BTN_HOVER,
+                                activeforeground=TEXT)
+            stat_lbl.configure(text=summary_text())
+            if name == "ach":
+                render_ach()
+            else:
+                render_history()
+
+        for key, tkey in (("ach", "ach_tab_ach"), ("hist", "ach_tab_history")):
+            b = tk.Button(tabs, text=i18n.t(tkey), bg=BTN, fg=TEXT,
+                          font=FONT_B, bd=0, padx=24, pady=7, cursor="hand2",
+                          activebackground=BTN_HOVER, activeforeground=TEXT,
+                          command=lambda k=key: show_tab(k))
+            b.pack(side="left", padx=4)
+            state["btns"][key] = b
+
+        foot = tk.Frame(win, bg=BG)
+        foot.pack(fill="x", padx=24, pady=(8, 14))
+        close = tk.Button(foot, text=i18n.t("btn_close"), bg=BTN, fg=TEXT,
+                          font=FONT_B, bd=0, padx=22, pady=7, cursor="hand2",
+                          activebackground=BTN_HOVER, activeforeground=TEXT,
+                          command=win.destroy)
+        close.pack(side="right")
+        bind_hover(close)
+
+        show_tab("ach")
+        win.bind("<Destroy>",
+                 lambda e: (win.winfo_exists() and
+                            win.unbind_all("<MouseWheel>")))
+        win.bind("<Escape>", lambda e: win.destroy())
+        return win
+
+    # ---------------- 卡组分享码 ----------------
+    def on_share_deck(self):
+        """把当前卡组压成分享码：弹窗展示并自动复制到剪贴板。"""
+        if not self.deck_counts:
+            messagebox.showinfo(i18n.t("share_title"), i18n.t("share_empty"))
+            return None
+        code = deckcode.encode(self.deck_nation, self.deck_counts)
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(code)
+        except tk.TclError:
+            pass
+        win = tk.Toplevel(self)
+        win.role = "deck_share"
+        win.title(i18n.t("share_title"))
+        win.configure(bg=BG)
+        fit_geometry(win, "620x420")
+        win.minsize(560, 380)
+        win.transient(self)
+
+        tk.Label(win, text=i18n.t("share_title"), bg=BG, fg=TEXT,
+                 font=FONT_XL).pack(pady=(16, 4))
+        tk.Label(win, text=i18n.t("share_prompt"), bg=BG, fg=DIM, font=FONT_S,
+                 wraplength=540, justify="left").pack(anchor="w", padx=26)
+        txt = tk.Text(win, height=4, bg=PANEL, fg=GOLD,
+                      font=(FONT_FAMILY, 11), bd=0, padx=10, pady=8,
+                      wrap="char", highlightthickness=1,
+                      highlightbackground=BORDER, highlightcolor=ACCENT)
+        txt.insert("1.0", code)
+        txt.configure(state="disabled")
+        txt.pack(fill="x", padx=26, pady=(8, 4))
+        status = tk.Label(win, text=i18n.t("share_copied"), bg=BG, fg=SUCCESS,
+                          font=FONT_S)
+        status.pack(anchor="w", padx=26)
+
+        def do_copy():
+            try:
+                self.clipboard_clear()
+                self.clipboard_append(code)
+                status.configure(text=i18n.t("share_copied"))
+            except tk.TclError:
+                pass
+
+        btn = tk.Button(win, text=i18n.t("share_copy"), bg=PRIMARY,
+                        fg=PRIMARY_FG, activebackground=PRIMARY_HOVER,
+                        activeforeground=PRIMARY_FG, font=FONT_B, bd=0,
+                        padx=20, pady=8, cursor="hand2", command=do_copy)
+        btn.pack(pady=(10, 4))
+        bind_hover(btn, fg_hover=PRIMARY_FG)
+        tk.Label(win, text=i18n.t("share_hint"), bg=BG, fg=MUTE, font=FONT_S,
+                 wraplength=540, justify="left").pack(anchor="w", padx=26,
+                                                      pady=(4, 10))
+        win.bind("<Escape>", lambda e: win.destroy())
+        win.code = code                 # 便于测试/调试直接取
+        return win
 
     def _apply_account(self, name):
         """登录/注册成功后应用账号（卡组目录 + 按钮）"""
@@ -6105,8 +6632,14 @@ class App(tk.Tk):
 
         rightw = tk.Frame(body, bg=BG)
         rightw.pack(side="right", fill="both", expand=True, padx=(16, 0))
-        tk.Label(rightw, text=i18n.t("label_deck"), bg=BG, fg=DIM,
-                 font=FONT).pack(anchor="w")
+        dh = tk.Frame(rightw, bg=BG)
+        dh.pack(fill="x")
+        tk.Label(dh, text=i18n.t("label_deck"), bg=BG, fg=DIM,
+                 font=FONT).pack(side="left")
+        tk.Button(dh, text=i18n.t("btn_share"), bg=BTN, fg=TEXT,
+                  font=FONT_S, bd=0, padx=10, pady=3, cursor="hand2",
+                  activebackground=BTN_HOVER, activeforeground=TEXT,
+                  command=self.on_share_deck).pack(side="right")
         self._make_scroll_list(rightw, "deck")
 
         self._builder_refresh()
@@ -6269,7 +6802,26 @@ class App(tk.Tk):
         txt.pack(fill="both", expand=True, padx=14, pady=8)
 
         def do_import():
-            counts, unmatched = core.parse_deck_text(txt.get("1.0", "end"), self.db)
+            raw = txt.get("1.0", "end")
+            code = deckcode.extract_code(raw)
+            if code:                      # 粘贴的是分享码：先按分享码解
+                nation, counts2, err = deckcode.decode(code, self.db)
+                if err:
+                    messagebox.showwarning(i18n.t("btn_import"), i18n.t(err),
+                                           parent=win)
+                    return
+                same = (nation == self.deck_nation)
+                mp, casual = self.mp_mode, self.casual
+                win.destroy()
+                if not same:              # 国家不同：自动切到对应国家的组卡页
+                    self._build_deck_builder(nation, mp=mp, casual=casual)
+                self.deck_counts = dict(counts2)
+                self._builder_refresh()
+                messagebox.showinfo(i18n.t("btn_import"),
+                                    i18n.t("deckcode_imported",
+                                           n=self._deck_total(), nation=nation))
+                return
+            counts, unmatched = core.parse_deck_text(raw, self.db)
             # parse_deck_text 已经按稀有度截过；这里再走一遍 clamp_counts 是保险，
             # 免得以后解析逻辑改动时漏掉上限。
             self.deck_counts = core.clamp_counts(counts, self.db)[0]
@@ -7316,6 +7868,16 @@ class App(tk.Tk):
                 pass
             self._refresh_account_btn()
             self._refresh_quest_btn()
+        # 成就 + 对局记录：中途退出判负也记一条（标记 forfeit）
+        try:
+            achievements.record_game(
+                "lose", online=online, nation=me.nation, my_hq=me.hq,
+                mode=("casual" if self.casual else
+                      ("online" if online else "ai")),
+                casual=self.casual, forfeit=True, name=self.account)
+            self._refresh_profile_btn()
+        except Exception:                              # noqa: BLE001
+            pass
         self._mp_game_over = True
         return True
 
@@ -7616,6 +8178,13 @@ class App(tk.Tk):
         # 保底，胜利才给钻石，让"再来一局"始终有个看得见的进账。
         result = "draw" if won is None else ("win" if won else "lose")
         rank_line = ""
+        # 成就 / 对局记录用的上下文（游客也记，记在 guest 池）
+        foe = g.players[1] if len(g.players) > 1 else None
+        online_flag = bool(getattr(self, "_game_online", False))
+        camp_id0 = getattr(self, "_campaign_id", None)
+        game_mode = ("campaign" if camp_id0 else
+                     ("casual" if self.casual else
+                      ("online" if online_flag else "ai")))
         # 走动大厅「好友（经常对战）」绿圈：联机对局给对手熟悉度 +1
         if getattr(self, "_game_online", False) and getattr(self, "mp_opp_name", None):
             try:
@@ -7661,6 +8230,27 @@ class App(tk.Tk):
                     pass
             self._refresh_account_btn()
             self._refresh_quest_btn()
+        # 成就 + 对局记录：无论是否登录都记（游客走 guest 池，与货币/签到同口径）
+        try:
+            new_ach = achievements.record_game(
+                result, online=online_flag, nation=me.nation, my_hq=me.hq,
+                opp_nation=(foe.nation if foe else ""),
+                opponent=(getattr(self, "mp_opp_name", None)
+                          or (foe.name if foe else "")),
+                mode=game_mode, campaign=camp_id0 or "", casual=self.casual,
+                opp_hq=(foe.hq if foe else 0), name=self.account)
+            if new_ach:
+                names = "、".join(
+                    achievements.name_of(achievements._BY_ID[i], i18n.get_lang())
+                    for i in new_ach[:2])
+                if len(new_ach) > 2:
+                    names += "…"
+                ach_line = i18n.t("ach_new", names=names)
+                self.add_log(ach_line)
+                rank_line = (rank_line + "   " + ach_line) if rank_line else ach_line
+            self._refresh_profile_btn()
+        except Exception:                              # noqa: BLE001
+            pass
         rw = account.currency_reward(result, name=self.account)
         self.add_log(i18n.t("currency_reward", gold=rw["gold"],
                             diamonds=rw["diamonds"]))

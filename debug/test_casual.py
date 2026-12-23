@@ -425,7 +425,7 @@ def client_tests():
     check("金币照发", rec["money"] == [("休闲测试员", "win")], rec["money"])
     check("任务照记", rec["quest"] == [("win", False)], rec["quest"])
     check("结算页文案写明段位不变",
-          rec["end"] and rec["end"][-1][1] == i18n.t("casual_no_rank"),
+          rec["end"] and rec["end"][-1][1].startswith(i18n.t("casual_no_rank")),
           rec["end"])
 
     print("8. 休闲联机胜局：同样不加星")
@@ -441,7 +441,7 @@ def client_tests():
     check("战绩照记", rec["stats"] == [("休闲测试员", "win")], rec["stats"])
     check("任务记为联机场次", rec["quest"] == [("win", True)], rec["quest"])
     check("结算页文案写明段位不变",
-          rec["end"] and rec["end"][-1][1] == i18n.t("casual_no_rank"),
+          rec["end"] and rec["end"][-1][1].startswith(i18n.t("casual_no_rank")),
           rec["end"])
 
     print("9. 休闲对局中途退出：判负但不扣星")
