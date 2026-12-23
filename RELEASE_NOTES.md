@@ -1,3 +1,20 @@
+# KARDS 简化版 v1.8.2.1
+
+## ⚙️ 引擎处理优化（纯性能优化：规则、数值、随机结果完全不变）
+- **对局日志**：时间戳按秒缓存（同一秒内多条日志复用同一个 `HH:MM:SS`，不再每条 `strftime`）；
+  攒批从 16 行提高到 64 行再落盘（仍有 0.5 秒时间兜底、每局开始强制刷盘），AI 连续结算时磁盘 I/O 明显减少。
+- **随机组卡 / 自动补齐**：权重累加表每次组卡只算一次，抽样改为「随机数 + 二分查找」——
+  与旧版 `random.choices(weights=...)` 消耗同一个随机数流，**同一种子生成的牌序逐张一致**。
+- **可用卡池 `allowed_cards`**：标准卡池按国家缓存排序结果（对外返回副本，外部修改不影响缓存），
+  AI 批量模拟时不再为每套卡组重复排序 260+ 张卡。
+- **AI 与战斗判定热路径**：攻击目标筛选（烟幕 / 被守护 / 警卫 / 拦截）、总部可攻击判定改为直接循环 + 关键词内联；
+  出牌费用与可出牌列表减少重复遍历；AI 攻击评分去掉生成器与重复属性查询。
+- **实测**：AI vs AI 基准 200 局 **3.32 ms/局 → 1.76 ms/局（约 1.9 倍）**；cProfile 400 局总耗时 2.37s → 1.92s。
+
+## 🧪 验证
+- 新增 `debug/test_engine_perf.py`（104 项）：日志时间戳格式、卡池缓存隔离、`build_deck` 与旧算法 4 种子 × 5 国家牌序逐张对照、自动补齐合法性、烟幕 / 守护 / 警卫 / 拦截语义、同种子对局可复现。
+- 回归通过：test_engine_core 38、test_original 50、test_tactics 51、test_keywords 36、test_synergy 24、test_concede 24、test_bugfix2 24、fuzz_ai_cards、test_ai_watchdog 10、test_quests 55、test_checkin 48、test_achievements 55、test_i18n 17、test_finish 10、test_hotkeys 70、test_deckcode 39。
+
 # KARDS 简化版 v1.8.2.0
 
 ## 📅 每日签到

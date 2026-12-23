@@ -34,6 +34,7 @@ KARDS 简化版 —— 二战卡牌对战游戏
 """
 
 import atexit
+import bisect
 import copy
 import os
 import random
@@ -1397,7 +1398,18 @@ def card_database():
     global _CARD_DB_CACHE
     if _CARD_DB_CACHE is None:
         _CARD_DB_CACHE = _build_card_database()
+        _reset_allowed_cache()
     return dict(_CARD_DB_CACHE)
+
+
+# 组卡可用卡池按国家缓存（基于全局卡池时）：AI 批量组卡/模拟时每个国家
+# 只排序一次。对外返回副本，调用方改列表不会污染缓存。
+_ALLOWED_CACHE = {"db": None, "items": {}}
+
+
+def _reset_allowed_cache():
+    _ALLOWED_CACHE["db"] = None
+    _ALLOWED_CACHE["items"].clear()
 
 
 def flush_game_log():
@@ -1424,6 +1436,18 @@ def card_usable_by(card, nation):
 
 def allowed_cards(nation, db):
     """组卡可用卡牌：主国本国卡 + 全部盟国卡 + 流亡到该国的卡"""
+    global_db = _CARD_DB_CACHE
+    if global_db is not None and (db is global_db or db == global_db):
+        # 标准卡池（含 card_database() 返回的浅拷贝）：按国家缓存排序结果
+        if _ALLOWED_CACHE["db"] is not global_db:
+            _ALLOWED_CACHE["db"] = global_db
+            _ALLOWED_CACHE["items"].clear()
+        hit = _ALLOWED_CACHE["items"].get(nation)
+        if hit is None:
+            hit = sorted((c for c in db.values() if card_usable_by(c, nation)),
+                         key=lambda c: (c.cost, c.name))
+            _ALLOWED_CACHE["items"][nation] = hit
+        return list(hit)
     return sorted((c for c in db.values() if card_usable_by(c, nation)),
                   key=lambda c: (c.cost, c.name))
 
@@ -1458,14 +1482,24 @@ COST_WEIGHT = {1: 3, 2: 3, 3: 3, 4: 2, 5: 2, 6: 1, 7: 1}
 def build_deck(nation, db, size=DECK_SIZE):
     """随机推荐卡组：主国+盟国卡池，低费加权，遵守单卡（按稀有度）/盟国上限"""
     pool = allowed_cards(nation, db)
-    weights = [COST_WEIGHT.get(c.cost, 1) for c in pool]
+    # 权重累加表只算一次（random.choices 传 weights= 时每次调用都会重新累加，
+    # 组 39 张牌就要重复算 39 遍 O(n)）；传 cum_weights 后随机数消耗完全一致。
+    cum = []
+    acc = 0
+    for c in pool:
+        acc += COST_WEIGHT.get(c.cost, 1)
+        cum.append(acc)
+    total = cum[-1] + 0.0 if cum else 0.0
     counts = {}
     ally_n = 0
     deck = []
     guard = 0
+    _rand = random.random
+    _bisect = bisect.bisect
     while len(deck) < size and guard < 200000:
         guard += 1
-        c = random.choices(pool, weights=weights, k=1)[0]
+        # 与 random.choices(cum_weights=cum, k=1) 等价（同一个随机数流），少了包装层开销
+        c = pool[_bisect(cum, _rand() * total)]
         if counts.get(c.name, 0) >= max_copies(c):
             continue
         if c.nation in ALLY_NATIONS and ally_n >= ALLY_LIMIT:
@@ -1522,6 +1556,17 @@ LOGS_DIR = os.path.join(DATA_DIR, "logs")
 _log_fh = None
 _log_buffered = 0
 _log_last_flush = 0.0
+_log_stamp = (0, "00:00:00")    # (整秒时间戳, "HH:MM:SS")：同一秒内多条日志复用同一个时间串
+_LOG_FLUSH_LINES = 64           # 攒够这么多行才落盘一次（另有 0.5s 时间兜底、每局开始强制 flush）
+
+
+def _log_time_text():
+    """日志时间戳（秒级）：同一秒内复用，不再每条都做一次 strftime"""
+    global _log_stamp
+    sec = int(time.time())
+    if sec != _log_stamp[0]:
+        _log_stamp = (sec, time.strftime("%H:%M:%S", time.localtime(sec)))
+    return _log_stamp[1]
 
 
 def _game_log_file():
@@ -1541,9 +1586,9 @@ def write_game_log(msg):
     global _log_buffered, _log_last_flush
     try:
         fh = _game_log_file()
-        fh.write(f"[{time.strftime('%H:%M:%S')}] {msg}\n")
+        fh.write(f"[{_log_time_text()}] {msg}\n")
         _log_buffered += 1
-        if _log_buffered >= 16 or time.monotonic() - _log_last_flush >= 0.5:
+        if _log_buffered >= _LOG_FLUSH_LINES or time.monotonic() - _log_last_flush >= 0.5:
             fh.flush()
             _log_buffered = 0
             _log_last_flush = time.monotonic()
@@ -1731,15 +1776,21 @@ def counts_to_deck(counts, nation, db, autofill=True):
         deck = deck[:DECK_SIZE]
     if autofill and len(deck) < DECK_SIZE:
         pool = allowed_cards(nation, db)
-        weights = [COST_WEIGHT.get(c.cost, 1) for c in pool]
+        cum, acc = [], 0
+        for c in pool:
+            acc += COST_WEIGHT.get(c.cost, 1)
+            cum.append(acc)
         extra_counts = {}
         for c in deck:
             extra_counts[c.name] = extra_counts.get(c.name, 0) + 1
         ally_n = sum(1 for c in deck if c.nation in ALLY_NATIONS)
+        total = cum[-1] + 0.0 if cum else 0.0
+        _rand = random.random
+        _bisect = bisect.bisect
         guard = 0
         while len(deck) < DECK_SIZE and guard < 200000:
             guard += 1
-            c = random.choices(pool, weights=weights, k=1)[0]
+            c = pool[_bisect(cum, _rand() * total)]
             if extra_counts.get(c.name, 0) >= max_copies(c):
                 continue
             if c.nation in ALLY_NATIONS and ally_n >= ALLY_LIMIT:
@@ -2002,21 +2053,30 @@ class Game:
         if perk == "support_discount" and card.kind in ("order", "counter"):
             cost = max(1, cost - 1)
         # 第27燧发枪兵团：德国单位费用 -1（至少 1）——简化为在场即生效
-        if (card.kind == "unit" and card.nation == "德国"
-                and any(u.traits.get("ger_hand_discount") and u.defense > 0
-                        for u in p.board)):
-            cost = max(1, cost - 1)
+        if cost > 1 and card.kind == "unit" and card.nation == "德国":
+            for u in p.board:
+                if u.defense > 0 and u.traits.get("ger_hand_discount"):
+                    cost -= 1
+                    break
         return cost
 
     def playable_cards(self, p):
         """返回当前可打出的手牌下标列表"""
         res = []
+        kredits = p.kredits
+        can_deploy = None            # 场上部署位整轮不变，按需算一次
+        counters_full = len(p.counters) >= COUNTER_SLOTS
+        get_cost = self.get_cost
         for i, c in enumerate(p.hand):
-            if self.get_cost(c, p) > p.kredits:
+            if get_cost(c, p) > kredits:
                 continue
-            if c.kind == "unit" and not self.can_deploy(p):
-                continue
-            if c.kind == "counter" and len(p.counters) >= COUNTER_SLOTS:
+            kind = c.kind
+            if kind == "unit":
+                if can_deploy is None:
+                    can_deploy = self.can_deploy(p)
+                if not can_deploy:
+                    continue
+            elif kind == "counter" and counters_full:
                 continue
             res.append(i)
         return res
@@ -2799,56 +2859,72 @@ class Game:
           （任意战线均可，不能绕过战斗机打其它单位或总部）
         """
         enemy = self.opponent_of(attacker.owner)
-        if attacker.unit_type in RANGED_TYPES:
-            pool = list(enemy.board)     # 空军与炮兵：任意阵线
-        elif attacker.position == "前线":
-            pool = list(enemy.board)     # 我方控制前线：敌方只有支援阵线单位
+        ut = attacker.unit_type
+        board = enemy.board
+        if ut in RANGED_TYPES or attacker.position == "前线":
+            pool = list(board)           # 空军/炮兵任意阵线；前线单位打敌方全阵
         else:
             # 支援线的步兵/坦克：相邻线是前线，敌方占线时可打敌方前线单位
-            pool = [u for u in enemy.board if u.position == "前线"]
-        # [烟幕]：无法被敌方单位攻击（对所有兵种生效）
-        smoked = [t for t in pool if t.has("烟幕")]
-        if smoked:
-            pool = [t for t in pool if t not in smoked]
-            if not pool:
+            pool = [u for u in board if u.position == "前线"]
+        if not pool:
+            return []
+        # [烟幕]：无法被敌方单位攻击（对所有兵种生效）。has(kw) = 未被抑制且在关键词表里
+        smoke = None
+        for u in pool:
+            if not u.suppressed and "烟幕" in u.keywords:
+                smoke = True
+                break
+        if smoke:
+            kept = []
+            for u in pool:
+                if u.suppressed or "烟幕" not in u.keywords:
+                    kept.append(u)
+            if not kept:
                 return []
+            pool = kept
         # [被守护]：只能被炮兵、轰炸机攻击（由友方[守护]单位相邻赋予）
-        if attacker.unit_type not in ("炮兵", "轰炸机"):
+        if ut != "炮兵" and ut != "轰炸机":
             guarded = [t for t in pool if self._is_guarded(t)]
-            if guarded and len(guarded) < len(pool):
+            if guarded:
+                if len(guarded) == len(pool):
+                    return []      # 全部被守护：没有可攻击的单位
                 pool = [t for t in pool if t not in guarded]
-            elif guarded:
-                return []      # 全部被守护：没有可攻击的单位
-        if attacker.unit_type == "轰炸机":
+        if ut == "轰炸机":
+            # [拦截]：敌方存活战斗机存在时，轰炸机必须优先打战斗机
+            # （不再按战线区分，也不能绕过战斗机打其它单位）
             fs = [u for u in pool if u.unit_type == "战斗机"]
             if fs:
-                # [拦截]：敌方存活战斗机存在时，轰炸机必须优先打战斗机
-                # （不再按战线区分，也不能绕过战斗机打其它单位）
                 return fs
-        if attacker.unit_type in ("炮兵", "轰炸机"):
+        if ut == "炮兵" or ut == "轰炸机":
             return pool                  # 无视警卫
-        guards = [u for u in pool if u.has("警卫")]
+        guards = [u for u in pool if not u.suppressed and "警卫" in u.keywords]
         if not guards:
             return pool
         res = []
         for u in pool:
-            if u in guards:
+            if u in guards or u.slot is None:
                 res.append(u)
                 continue
-            protected = any(g is not u and g.slot is not None and u.slot is not None
-                            and abs(g.slot - u.slot) == 1 for g in guards)
+            protected = False
+            for g in guards:
+                if g is not u and g.slot is not None and abs(g.slot - u.slot) == 1:
+                    protected = True
+                    break
             if not protected:
                 res.append(u)
         return res or pool
 
     def _is_guarded(self, unit):
         """[守护]：两侧相邻位置的友方单位获得[被守护]；守护单位自身免疫"""
-        if unit.has("守护"):
+        if not unit.suppressed and "守护" in unit.keywords:
+            return False
+        slot = unit.slot
+        if slot is None:
             return False
         for g in unit.owner.board:
-            if g.has("守护") and g.defense > 0 and g is not unit \
-                    and g.slot is not None and unit.slot is not None \
-                    and abs(g.slot - unit.slot) == 1:
+            if (g is not unit and g.defense > 0 and g.slot is not None
+                    and abs(g.slot - slot) == 1
+                    and not g.suppressed and "守护" in g.keywords):
                 return True
         return False
 
@@ -2859,12 +2935,15 @@ class Game:
         if attacker.position != "前线" and attacker.unit_type not in RANGED_TYPES:
             return False, "只有前线单位能攻击敌方总部！（空军/炮兵在支援线也可以）"
         enemy = self.opponent_of(attacker.owner)
-        if attacker.unit_type == "轰炸机":
-            if any(u.unit_type == "战斗机" and u.defense > 0 for u in enemy.board):
-                return False, "敌方战斗机会[拦截]轰炸机，必须先击落战斗机！"
-        if attacker.unit_type not in ("炮兵", "轰炸机"):
-            if any(u.has("警卫") and u.slot == 0 for u in enemy.board):
-                return False, "敌方#0位（紧邻总部）有警卫，总部受到保护！"
+        ut = attacker.unit_type
+        if ut == "轰炸机":
+            for u in enemy.board:
+                if u.unit_type == "战斗机" and u.defense > 0:
+                    return False, "敌方战斗机会[拦截]轰炸机，必须先击落战斗机！"
+        if ut != "炮兵" and ut != "轰炸机":
+            for u in enemy.board:
+                if u.slot == 0 and not u.suppressed and "警卫" in u.keywords:
+                    return False, "敌方#0位（紧邻总部）有警卫，总部受到保护！"
         return True, ""
 
     def hq_damage(self, attacker):
@@ -3367,7 +3446,9 @@ class Game:
         for u in p.board:
             score += u.attack + u.defense * 1.15
             # 关键特性（警卫/亡计等）略微加分
-            score += 0.4 * len([k for k in u.keywords if k in ("警卫", "伏击", "重甲", "亡计")])
+            for k in u.keywords:
+                if k in ("警卫", "伏击", "重甲", "亡计"):
+                    score += 0.4
         score += 2.0 * len(p.hand)
         score += 1.0 * len(p.deck) / 5.0
         score += 1.5 * len(p.counters)          # 暗置反制 = 潜在收益
@@ -3445,6 +3526,10 @@ class Game:
         return total
 
     # ---------------- 智能 AI 决策 ----------------
+    # 攻击评分时视为「有威胁」的关键词（集合查找省去每个目标的生成器开销）
+    _AI_THREAT_KWS = ("伏击", "警卫", "守护", "亡计", "闪击",
+                      "奋战", "动员", "order_pain", "order_draw_once")
+
     @staticmethod
     def _ai_unit_value(card, p):
         """出牌期望价值：基础战力 + 关键词 + 当前场面联动"""
@@ -3490,32 +3575,39 @@ class Game:
         killed = dmg >= target.defense
 
         # 伏击先出手（不受远程/冲击豁免），其余反击仅近战吃
+        ambush_kw = target.has("伏击")
         ambush = 0
-        if target.has("伏击"):
+        if ambush_kw:
             ad = target.attack
             at2 = target.traits.get("dmg2")
             if at2 and (attacker.unit_type in at2
                         or (attacker.unit_type in ("战斗机", "轰炸机") and "空军" in at2)):
                 ad *= 2
             ambush = max(0, ad - attacker.armor)
-        ranged = attacker.unit_type in ("轰炸机", "炮兵")
+        atk_type = attacker.unit_type
+        ranged = atk_type == "轰炸机" or atk_type == "炮兵"
         shocked = attacker.has("冲击")
-        counter = 0 if (ranged or shocked or target.has("伏击"))             else max(0, target.attack - attacker.armor)
+        counter = 0 if (ranged or shocked or ambush_kw) \
+            else max(0, target.attack - attacker.armor)
         incoming = counter + ambush
         die = incoming >= attacker.defense
 
         val = (target.attack + target.defense) * (1.35 if killed else 0.28)
         val += 0.45 * dmg
         # 优先清掉带威胁关键词的单位
-        val += 0.7 * sum(1 for kw in ("伏击", "警卫", "守护", "亡计", "闪击",
-                                      "奋战", "动员", "order_pain", "order_draw_once")
-                         if kw in target.keywords or kw in target.traits)
+        tk = target.keywords
+        tt = target.traits
+        threat = 0
+        for kw in self._AI_THREAT_KWS:
+            if kw in tk or kw in tt:
+                threat += 1
+        val += 0.7 * threat
         if killed and attacker.traits.get("overflow_hq"):
             val += 0.5 * (dmg - target.defense)
         if die:
             val -= (attacker.attack + attacker.defense) * 1.15
         val -= 0.35 * incoming
-        if target.has("伏击") and not killed and not die:
+        if ambush_kw and not killed and not die:
             val -= 0.4
         return val
 
