@@ -243,6 +243,116 @@ def bind_hover_tree(widget):
     return widget
 
 
+class SlimScrollbar(tk.Canvas):
+    """细长暗色滚动条（自绘）。
+
+    Windows 原生 tk.Scrollbar 不吃暗色主题，出来是一条灰白亮块，在暗色界面里
+    非常刺眼。这里用 Canvas 自绘一条 8px 的细滑块：悬停变亮、可拖动、点轨道翻页，
+    对外接口与 tk.Scrollbar 的 set/command 一致，直接替换即可。
+    """
+
+    def __init__(self, parent, command=None, bg=None, width=8):
+        bg = bg or BG
+        self._command = command
+        self._first, self._last = 0.0, 1.0
+        self._hover = False
+        self._drag = None
+        super().__init__(parent, width=width, bg=bg, highlightthickness=0,
+                         bd=0, cursor="arrow")
+        self.bind("<Configure>", lambda e: self._draw())
+        self.bind("<Button-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_drag)
+        self.bind("<ButtonRelease-1>", self._on_release)
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+
+    # -- tk.Scrollbar 兼容接口 --
+    def set(self, first, last):
+        try:
+            self._first, self._last = float(first), float(last)
+        except (TypeError, ValueError):
+            self._first, self._last = 0.0, 1.0
+        self._draw()
+
+    def _set_hover(self, on):
+        self._hover = bool(on)
+        self._draw()
+
+    def _draw(self):
+        try:
+            self.delete("all")
+            h = max(1, self.winfo_height())
+            w = max(1, self.winfo_width())
+        except tk.TclError:
+            return
+        span = max(0.0, self._last - self._first)
+        if span >= 0.9999:
+            return                       # 内容装得下 → 不画滑块
+        pad = 2
+        track = max(1, h - 2 * pad)
+        y0 = pad + span * track * self._first
+        y1 = pad + span * track * self._last
+        min_len = min(track, 28)
+        if y1 - y0 < min_len:
+            y1 = min(h - pad, y0 + min_len)
+            y0 = max(pad, y1 - min_len)
+        col = (theme.lighten(BORDER_HI, 0.22) if self._hover
+               else theme.mix(BORDER_HI, BG, 0.25))
+        x0, x1 = 1, w - 1
+        r = max(1.0, (x1 - x0) / 2.0)
+        self.create_oval(x0, y0, x1, y0 + 2 * r, fill=col, outline="")
+        self.create_oval(x0, y1 - 2 * r, x1, y1, fill=col, outline="")
+        self.create_rectangle(x0, y0 + r, x1, y1 - r, fill=col, outline="")
+
+    def _on_press(self, e):
+        h = max(1, self.winfo_height())
+        span = max(0.001, self._last - self._first)
+        y0 = span * h * self._first
+        y1 = span * h * self._last
+        if y0 <= e.y <= y1:
+            self._drag = (e.y, self._first)
+        elif callable(self._command):        # 点轨道：翻页
+            self._command("scroll", 1 if e.y > y1 else -1, "pages")
+
+    def _on_drag(self, e):
+        if not self._drag:
+            return
+        y_start, first0 = self._drag
+        h = max(1, self.winfo_height())
+        span = max(0.001, self._last - self._first)
+        target = max(0.0, min(1.0 - span, first0 + (e.y - y_start) / float(h)))
+        if callable(self._command):
+            self._command("moveto", target)
+
+    def _on_release(self, _e=None):
+        self._drag = None
+
+
+def accent_strip(parent, height=4, segments=72, peak=1.0):
+    """顶部/标题下的主色饰条：中间实色、两端渐隐（比一根纯色横线有层次）。"""
+    cv = tk.Canvas(parent, height=height, bg=BG, highlightthickness=0, bd=0)
+
+    def draw(_e=None):
+        try:
+            cv.delete("all")
+            w = max(1, cv.winfo_width())
+        except tk.TclError:
+            return
+        for i in range(segments):
+            t = i / float(segments - 1)
+            k = max(0.0, 1.0 - abs(t - 0.5) * 2.0) ** 0.75
+            col = theme.mix(BG, ACCENT, 0.10 + (peak - 0.10) * k)
+            cv.create_rectangle(w * i / segments, 0,
+                                w * (i + 1) / segments + 1, height,
+                                fill=col, outline="")
+    cv.bind("<Configure>", draw)
+    try:
+        cv.after(10, draw)
+    except tk.TclError:
+        pass
+    return cv
+
+
 class ScrollBox(tk.Frame):
     """带纵向滚动的容器（设置页内容会随模板数量增长，不能靠加高窗口硬扛）。
 
@@ -259,11 +369,8 @@ class ScrollBox(tk.Frame):
         bg = bg or BG
         super().__init__(parent, bg=bg)
         self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0)
-        self.vbar = tk.Scrollbar(self, orient="vertical", bd=0,
-                                 highlightthickness=0, width=10,
-                                 bg=PANEL, troughcolor=BG_ALT,
-                                 activebackground=BORDER_HI,
-                                 command=self.canvas.yview)
+        self.vbar = SlimScrollbar(self, command=self.canvas.yview,
+                                  bg=bg, width=8)
         self.canvas.configure(yscrollcommand=self._on_scroll)
         self.canvas.pack(side="left", fill="both", expand=True)
         self.body = tk.Frame(self.canvas, bg=bg)
@@ -439,9 +546,13 @@ class CardWidget(tk.Frame):
                          cursor="hand2" if (on_click or draggable) else "arrow")
         self.pack_propagate(False)
         inner_w = w - 20
+        self._big_card = bool(big)
 
-        tk.Label(self, text=title, bg=bg, fg=TEXT, font=FONT_B,
-                 wraplength=inner_w, justify="center").pack(pady=(2, 0))
+        # 大入口卡：标题更醒目、上下留白更舒服（普通卡牌保持原样）
+        title_font = (FONT_FAMILY, 15, "bold") if big else FONT_B
+        tk.Label(self, text=title, bg=bg, fg=TEXT, font=title_font,
+                 wraplength=inner_w, justify="center").pack(
+                     pady=(9, 0) if big else (2, 0))
 
         mid = tk.Frame(self, bg=bg)
         mid.pack(expand=True, fill="both")
@@ -449,9 +560,10 @@ class CardWidget(tk.Frame):
         # 作为 mid 的首个子控件 place（不参与 pack），后创建的副标题文字会盖在
         # 它上面 —— 水印就成了背景装饰，不影响任何文字排布。
         if glyph and big:
-            wk = theme.mix(color, bg, 0.90) if isinstance(color, str) else bg
+            # 水印大字：比底色略亮一点点的同色系，既有装饰性又不抢副标题
+            wk = theme.mix(color, bg, 0.86) if isinstance(color, str) else bg
             tk.Label(mid, text=glyph, bg=bg, fg=wk,
-                     font=(FONT_FAMILY, 56, "bold")).place(relx=0.5, rely=0.62,
+                     font=(FONT_FAMILY, 66, "bold")).place(relx=0.5, rely=0.56,
                                                            anchor="center")
         if atk is not None:
             tk.Label(mid, text=str(atk), bg=bg, fg=GOLD,
@@ -465,10 +577,24 @@ class CardWidget(tk.Frame):
             tk.Label(mid, text=sub or "", bg=bg, fg=DIM, font=FONT_S,
                      wraplength=inner_w, justify="center").pack(expand=True)
 
-        # 入口卡底部的一行小字（例如「联机 / 邀请码」），普通卡牌不传就不显示
-        if hint:
-            tk.Label(self, text=hint, bg=bg, fg=MUTE, font=(FONT_FAMILY, 9)
-                     ).pack(side="bottom", pady=(0, 2))
+        # 入口卡底部：大入口卡自上而下 = 细分隔线 → 主题色提示小字 → 主题色条；
+        # 普通卡牌保持原来的「提示小字 → 颜色条」。
+        # ⚠ pack(side="bottom") 先 pack 的在最底，所以按「从下往上」的顺序写。
+        big_accent = bool(big and hint and isinstance(color, str))
+
+        def _color_bar():
+            tk.Frame(self, bg=color, height=4).pack(side="bottom", fill="x")
+
+        if big_accent:
+            _color_bar()
+            tk.Label(self, text=hint, bg=bg, fg=theme.mix(color, TEXT, 0.30),
+                     font=(FONT_FAMILY, 9, "bold")
+                     ).pack(side="bottom", pady=(0, 5))
+            tk.Frame(self, bg=theme.mix(color, bg, 0.48), height=1
+                     ).pack(side="bottom", fill="x", padx=12, pady=(6, 0))
+        elif hint:
+            tk.Label(self, text=hint, bg=bg, fg=MUTE,
+                     font=(FONT_FAMILY, 9)).pack(side="bottom", pady=(0, 2))
 
         if cost is not None:
             tk.Label(self, text=f"◆{cost}", bg=bg,
@@ -487,8 +613,34 @@ class CardWidget(tk.Frame):
                      highlightthickness=1,
                      highlightbackground=color or BORDER
                      ).place(x=6, y=4, anchor="nw")
-        if color:
-            tk.Frame(self, bg=color, height=4).pack(side="bottom", fill="x")
+        if color and not big_accent:
+            _color_bar()
+        if big and on_click:
+            # 悬停：边框点亮为卡片主题色（配合 bind_hover_tree 的底色提亮）
+            norm = hl
+            lit = (theme.mix(color, "#ffffff", 0.35)
+                   if isinstance(color, str) else GOLD)
+
+            def _lit(_e=None):
+                try:
+                    self.configure(highlightbackground=lit,
+                                   highlightcolor=lit)
+                except tk.TclError:
+                    pass
+
+            def _norm(_e=None):
+                try:
+                    self.configure(highlightbackground=norm,
+                                   highlightcolor=norm)
+                except tk.TclError:
+                    pass
+
+            self.bind("<Enter>", _lit, add="+")
+            self.bind("<Leave>", _norm, add="+")
+            for _c in self.winfo_children():
+                _c.bind("<Enter>", _lit, add="+")
+                for _c2 in _c.winfo_children():
+                    _c2.bind("<Enter>", _lit, add="+")
         if on_click:
             cb = self._guard_click(on_click)
             for child in self.winfo_children():
@@ -977,8 +1129,9 @@ class App(tk.Tk):
         self.start_frame = tk.Frame(self, bg=BG)
         self.start_frame.pack(expand=True, fill="both")
 
-        # 顶部强调条：一像素级别的"贵气"，成本极低但整屏不再是一块死板的底
-        tk.Frame(self.start_frame, bg=ACCENT, height=4).pack(fill="x")
+        # 顶部强调条：中间实色、两端渐隐（比一根纯色横条更有质感）
+        self._menu_strip = accent_strip(self.start_frame, height=4)
+        self._menu_strip.pack(fill="x")
 
         # ---- 工具条：左账号、右设置/主题/音乐 ----
         top = tk.Frame(self.start_frame, bg=BG)
@@ -1042,11 +1195,22 @@ class App(tk.Tk):
             tw = mf.measure(title_text) + 24
         except Exception:                              # noqa: BLE001
             tw = max(420, sum(46 if ord(ch) > 127 else 27 for ch in title_text) + 40)
-        tc = tk.Canvas(hero, width=tw, height=62, bg=BG,
+        # 辉光：在标题画布内画同心椭圆（颜色向底色收敛，边缘与 BG 完全融合，
+        # 看不出画布边界）；再叠两层文字（暖色投影 + 正文）
+        cw_, ch_ = tw + 200, 90
+        tc = tk.Canvas(hero, width=cw_, height=ch_, bg=BG,
                        highlightthickness=0, bd=0)
-        tc.create_text(tw // 2 + 2, 32, text=title_text, font=title_font,
+        gx, gy = cw_ // 2, ch_ // 2
+        grx, gry = (tw + 150) / 2.0, 48.0
+        for _i in range(14, 0, -1):
+            _t = _i / 14.0
+            tc.create_oval(gx - grx * _t, gy - gry * _t,
+                           gx + grx * _t, gy + gry * _t,
+                           fill=theme.mix(BG, ACCENT, 0.17 * (1 - _t) ** 1.4),
+                           outline="")
+        tc.create_text(gx + 2, gy + 2, text=title_text, font=title_font,
                        fill=theme.mix(ACCENT, BG, 0.62))
-        tc.create_text(tw // 2, 30, text=title_text, font=title_font, fill=TEXT)
+        tc.create_text(gx, gy - 1, text=title_text, font=title_font, fill=TEXT)
         tc.pack()
         # 强调下划线：Canvas 画三段，中间粗两端细，比一根纯色横线有层次
         line = tk.Canvas(hero, width=260, height=5, bg=BG,
@@ -1112,7 +1276,8 @@ class App(tk.Tk):
         # ---- 底部：版本水印 ----
         foot = tk.Frame(self.start_frame, bg=BG)
         foot.pack(side="bottom", fill="x", pady=(0, 12))
-        badge = tk.Frame(foot, bg=PANEL_ALT, padx=10, pady=3)
+        badge = tk.Frame(foot, bg=PANEL_ALT, padx=12, pady=3,
+                         highlightthickness=1, highlightbackground=BORDER)
         badge.pack()
         tk.Label(badge, text="v" + ".".join(map(str, VERSION)), bg=PANEL_ALT,
                  fg=DIM, font=FONT_S).pack()
@@ -2056,7 +2221,7 @@ class App(tk.Tk):
                         highlightthickness=0, activestyle="none",
                         selectbackground=PRIMARY, selectforeground=TEXT,
                         exportselection=False)
-        sb = tk.Scrollbar(box, command=lb.yview)
+        sb = SlimScrollbar(box, command=lb.yview, bg=BG, width=8)
         lb.configure(yscrollcommand=sb.set)
         lb.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
@@ -3990,53 +4155,111 @@ class App(tk.Tk):
         win.role = "keyword_guide"          # 便于查找/测试定位本类窗口
         win.title(i18n.t("kw_title"))
         win.configure(bg=BG)
-        fit_geometry(win, "640x700")
-        win.minsize(540, 440)
+        fit_geometry(win, "660x700")
+        win.minsize(560, 440)
         win.transient(self)
+
+        # ---- 标题区 ----
         tk.Label(win, text=i18n.t("kw_title"), bg=BG, fg=TEXT,
-                 font=FONT_XL).pack(pady=(16, 4))
+                 font=(FONT_FAMILY, 26, "bold")).pack(pady=(18, 4))
         tk.Label(win, text=i18n.t("kw_sub"), bg=BG, fg=DIM,
-                 font=FONT_S).pack(pady=(0, 8))
+                 font=FONT_S).pack(pady=(0, 0))
+        # 标题下的三段式饰线（Canvas 画，不占 Label 计数）
+        orn = tk.Canvas(win, width=220, height=5, bg=BG,
+                        highlightthickness=0, bd=0)
+        orn.create_rectangle(0, 1, 56, 3,
+                             fill=theme.mix(ACCENT, BG, 0.50), outline="")
+        orn.create_rectangle(62, 0, 158, 4, fill=ACCENT, outline="")
+        orn.create_rectangle(164, 1, 220, 3,
+                             fill=theme.mix(ACCENT, BG, 0.50), outline="")
+        orn.pack(pady=(8, 14))
 
         # ---- 搜索条：按名称 / 说明实时过滤，空分组自动隐藏 ----
         groups = core.keyword_guide(i18n.get_lang())
         n_total = sum(len(rows) for _k, rows in groups)
-        srow = tk.Frame(win, bg=PANEL)
-        srow.pack(fill="x", padx=16, pady=(0, 4))
+        sbox = tk.Frame(win, bg=BG)
+        sbox.pack(fill="x", padx=18, pady=(0, 6))
+        srow = tk.Frame(sbox, bg=PANEL, highlightthickness=1,
+                        highlightbackground=BORDER, highlightcolor=ACCENT)
+        srow.pack(fill="x")
+        mag = tk.Canvas(srow, width=14, height=14, bg=PANEL,
+                        highlightthickness=0, bd=0)
+        mag.create_oval(2, 2, 10, 10, outline=DIM, width=1)
+        mag.create_line(9, 9, 13, 13, fill=DIM, width=1)
+        mag.pack(side="left", padx=(12, 2), pady=8)
         qvar = tk.StringVar(value="")
         ent = tk.Entry(srow, textvariable=qvar, bg=PANEL, fg=TEXT,
-                       insertbackground=TEXT, relief="flat", font=FONT_S,
-                       highlightthickness=0)
-        ent.pack(side="left", fill="x", expand=True, padx=(10, 6), pady=7)
+                       insertbackground=ACCENT, relief="flat", font=FONT,
+                       highlightthickness=0, selectbackground=PRIMARY,
+                       selectforeground=PRIMARY_FG)
+        ent.pack(side="left", fill="x", expand=True, padx=(4, 12), pady=9)
         hint = tk.Label(srow, text=i18n.t("kw_search_ph"), bg=PANEL, fg=MUTE,
                         font=FONT_S)
-        hint.pack(side="right", padx=(0, 10))
+        hint.place(in_=ent, x=2, rely=0.5, anchor="w")
+        hint.bind("<Button-1>", lambda _e: ent.focus_set())
         cnt = tk.Label(win, text=i18n.t("kw_count").format(total=n_total),
                        bg=BG, fg=DIM, font=FONT_S, anchor="w")
-        cnt.pack(fill="x", padx=20, pady=(0, 6))
+        cnt.pack(fill="x", padx=22, pady=(0, 4))
 
         # ---- 可滚动区域 ----
         outer = tk.Frame(win, bg=BG)
-        outer.pack(fill="both", expand=True, padx=16)
-        canvas = tk.Canvas(outer, bg=BG, highlightthickness=0)
-        bar = tk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        outer.pack(fill="both", expand=True, padx=(18, 10))
+        canvas = tk.Canvas(outer, bg=BG, highlightthickness=0, bd=0)
+        bar = SlimScrollbar(outer, command=canvas.yview, bg=BG, width=8)
         inner = tk.Frame(canvas, bg=BG)
         inner.bind("<Configure>",
                    lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.configure(yscrollcommand=bar.set)
         canvas.pack(side="left", fill="both", expand=True)
-        bar.pack(side="right", fill="y")
+        bar.pack(side="right", fill="y", padx=(4, 0))
+
+        cw = canvas.create_window((0, 0), window=inner, anchor="nw")
+        desc_labels = []
 
         # 让滚动区宽度跟随窗口（否则说明文字不会随窗口变宽换行）
         def _fit(_e=None):
-            canvas.itemconfigure(cw, width=canvas.winfo_width())
-        cw = canvas.create_window((0, 0), window=inner, anchor="nw")
+            try:
+                w = max(200, canvas.winfo_width())
+                canvas.itemconfigure(cw, width=w)
+                for lb in desc_labels:
+                    lb.configure(wraplength=max(180, w - 168))
+            except tk.TclError:
+                pass
         canvas.bind("<Configure>", _fit)
+
+        def _row_hover(row, stripe, kids):
+            """行悬停：底色提亮 + 左侧竖条点亮为主题色。"""
+            def _enter(_e=None):
+                for wd in kids:
+                    try:
+                        wd.configure(bg=PANEL_ALT)
+                    except tk.TclError:
+                        pass
+                try:
+                    stripe.configure(bg=ACCENT)
+                except tk.TclError:
+                    pass
+
+            def _leave(_e=None):
+                for wd in kids:
+                    try:
+                        wd.configure(bg=PANEL)
+                    except tk.TclError:
+                        pass
+                try:
+                    stripe.configure(bg=theme.mix(ACCENT, PANEL, 0.55))
+                except tk.TclError:
+                    pass
+
+            for wd in kids:
+                wd.bind("<Enter>", _enter, add="+")
+                wd.bind("<Leave>", _leave, add="+")
 
         def build_rows(*_a):
             """（重）建列表：只渲染与搜索词匹配的条目；分组无结果则不显示。"""
             for ch in inner.winfo_children():
                 ch.destroy()
+            desc_labels.clear()
             q = qvar.get().strip().lower()
             shown = 0
             for gkey, rows in groups:
@@ -4044,38 +4267,56 @@ class App(tk.Tk):
                        if not q or q in n.lower() or q in d.lower()]
                 if not vis:
                     continue
-                tk.Label(inner, text=i18n.t(gkey), bg=BG, fg=GOLD,
-                         font=FONT_B, anchor="w").pack(fill="x", pady=(12, 4))
+                # 分组标题：金色小竖条 + 金色标题字
+                ghead = tk.Frame(inner, bg=BG)
+                ghead.pack(fill="x", pady=(14, 6))
+                tk.Frame(ghead, bg=GOLD, width=3, height=15).pack(side="left")
+                tk.Label(ghead, text=i18n.t(gkey), bg=BG, fg=GOLD,
+                         font=(FONT_FAMILY, 12, "bold"), anchor="w"
+                         ).pack(side="left", padx=(8, 0))
                 for name, desc in vis:
                     row = tk.Frame(inner, bg=PANEL)
-                    row.pack(fill="x", pady=1)
-                    tk.Label(row, text=name, bg=PANEL, fg=TEXT,
-                             font=FONT_B, width=12, anchor="w",
-                             padx=8, pady=4).pack(side="left")
-                    tk.Label(row, text=desc, bg=PANEL, fg=DIM, font=FONT_S,
-                             anchor="w", justify="left", wraplength=430,
-                             padx=4, pady=4).pack(side="left", fill="x", expand=True)
+                    row.pack(fill="x", pady=2)
+                    stripe = tk.Frame(row, bg=theme.mix(ACCENT, PANEL, 0.55),
+                                      width=3)
+                    stripe.pack(side="left", fill="y")
+                    nl = tk.Label(row, text=name, bg=PANEL, fg=TEXT,
+                                  font=(FONT_FAMILY, 12, "bold"), width=11,
+                                  anchor="w", padx=10, pady=8)
+                    nl.pack(side="left")
+                    dl = tk.Label(row, text=desc, bg=PANEL, fg=DIM,
+                                  font=FONT_S, anchor="w", justify="left",
+                                  wraplength=440, padx=4, pady=8)
+                    dl.pack(side="left", fill="x", expand=True, padx=(0, 10))
+                    desc_labels.append(dl)
+                    _row_hover(row, stripe, (row, nl, dl))
                     shown += 1
             if shown == 0:
                 tk.Label(inner, text=i18n.t("kw_empty"), bg=BG, fg=MUTE,
                          font=FONT_S).pack(pady=30)
             if q:
-                cnt.config(text=i18n.t("kw_count_filtered").format(shown=shown,
-                                                                  total=n_total))
-                if hint.winfo_manager():
-                    hint.pack_forget()
+                cnt.config(text=i18n.t("kw_count_filtered").format(
+                    shown=shown, total=n_total))
+                hint.place_forget()
             else:
                 cnt.config(text=i18n.t("kw_count").format(total=n_total))
-                if not hint.winfo_manager():
-                    hint.pack(side="right", padx=(0, 10))
+                try:
+                    hint.place(in_=ent, x=2, rely=0.5, anchor="w")
+                except tk.TclError:
+                    pass
+            _fit()
             canvas.yview_moveto(0.0)
 
         qvar.trace_add("write", build_rows)
         build_rows()
 
-        tk.Button(win, text=i18n.t("kw_close"), bg=PRIMARY, fg=TEXT,
-                  font=FONT_B, bd=0, padx=20, pady=8, cursor="hand2",
-                  command=win.destroy).pack(pady=12)
+        close = tk.Button(win, text=i18n.t("kw_close"), bg=PRIMARY,
+                          fg=PRIMARY_FG, activebackground=PRIMARY_HOVER,
+                          activeforeground=PRIMARY_FG, font=FONT_B, bd=0,
+                          highlightthickness=0, padx=30, pady=9,
+                          cursor="hand2", command=win.destroy)
+        close.pack(pady=14)
+        bind_hover(close, fg_hover=PRIMARY_FG)
 
         # 鼠标滚轮：只在指针位于本窗口时生效
         def on_wheel(e):
@@ -4823,7 +5064,7 @@ class App(tk.Tk):
         self.lobby_count_lbl.pack(side="right")
         # 玩家列表：滚动 Canvas（人数多时也不挤爆布局）
         cv = tk.Canvas(box, bg=PANEL, highlightthickness=0, height=150)
-        sb = tk.Scrollbar(box, orient="vertical", command=cv.yview)
+        sb = SlimScrollbar(box, command=cv.yview, bg=PANEL, width=8)
         cv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y", pady=(0, 10))
         cv.pack(fill="both", expand=True, padx=(14, 0), pady=(0, 10))
@@ -5888,7 +6129,7 @@ class App(tk.Tk):
 
     def _make_scroll_list(self, parent, key):
         canvas = tk.Canvas(parent, bg=BG, highlightthickness=0)
-        sb = tk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        sb = SlimScrollbar(parent, command=canvas.yview, bg=BG, width=8)
         inner = tk.Frame(canvas, bg=BG)
         canvas.create_window((0, 0), window=inner, anchor="nw", tags="inner")
         inner.bind("<Configure>",
