@@ -66,31 +66,31 @@ def add(key, dur, **kw):
 
 
 # ============================== 序 ==============================
-add("title", 7.6)
-add("menu", 6.4, img="debug/shots/theme_menu_frontline.png",
+add("title", 7.0)
+add("menu", 6.0, img="debug/shots/theme_menu_frontline.png",
     rect=(560, 80, 1290, 897), cap=("left", "序 · 主菜单", "五种玩法\n一个入口",
                                      "联机对战 · 人机练习 · 休闲\n休战大厅 · 战役"))
 
 # ============================== 第一幕 · 走进战场 ==============================
 add("ch1", 4.0, kind="chapter", act="第一幕", num="01", title="走进战场",
-    sub="212 张卡牌 · 一套原版规则", bg="debug/shots/v3/01_常规.png")
-add("battle", 7.8, img="debug/shots/v3/01_常规.png",
+    sub="262 张卡牌 · 一套原版规则", bg="debug/shots/v3/01_常规.png")
+add("battle", 6.8, img="debug/shots/v3/01_常规.png",
     rect=(560, 86, 1290, 887), zoom_to=0.014,
     cap=("left", "01 · 对战棋盘", "还原原版战场",
          "指挥点、前线争夺、五类兵种\n逐卡对齐 KARDS 原版机制"))
-add("deploy", 5.4, img="debug/shots/v3/12_部署飞行中.png",
+add("deploy", 5.0, img="debug/shots/v3/12_部署飞行中.png",
     rect=(560, 86, 1290, 887), zoom_to=0.02,
     cap=("left", "01 · 拖拽部署", "拖出卡牌\n落位即部署",
          "部署令牌飞入落点\n落地冲击环与音效反馈"))
-add("illegal", 5.8, img="debug/shots/v3/15_指向_非法.png",
+add("illegal", 5.2, img="debug/shots/v3/15_指向_非法.png",
     rect=(560, 86, 1290, 887), zoom_to=0.04, pan=(0.40, 0.40, 0.34, 0.36),
     cap=("left", "01 · 规则校验", "非法目标\n即时拦下",
          "红色箭头标出非法目标\n不合规则的指令不会生效"))
-add("attack", 6.4, img="debug/shots/v3/13_指向_攻击.png",
+add("attack", 5.8, img="debug/shots/v3/13_指向_攻击.png",
     rect=(560, 86, 1290, 887), zoom_to=0.022, pan=(0.56, 0.54, 0.62, 0.58),
     cap=("left", "01 · 指令与指向", "拖出卡牌\n锁定目标",
          "步兵 · 坦克 · 炮兵 · 轰炸机\n闪击、警卫、协力、士气"))
-add("move", 5.4, img="debug/shots/v3/14_指向_机动.png",
+add("move", 4.8, img="debug/shots/v3/14_指向_机动.png",
     rect=(560, 86, 1290, 887), zoom_to=0.022,
     cap=("left", "01 · 移动与攻击", "步兵二选一\n坦克打完能走",
          "绿色箭头标出合法落点\n非法目标即时提示"))
@@ -102,7 +102,7 @@ add("explode", 4.0, img="debug/shots/v3/05_结算爆炸.png",
     rect=(560, 86, 1290, 887), zoom_to=0.03, pan=(0.42, 0.40, 0.58, 0.58),
     cap=("left", "01 · 结算瞬间", "总部爆炸\n胜负已分",
          "总部血量归零的瞬间\n全场爆破，一锤定音"))
-add("victory", 5.4, img="debug/shots/v3/06_结算胜利.png",
+add("victory", 5.0, img="debug/shots/v3/06_结算胜利.png",
     rect=(560, 86, 1290, 887), zoom_to=0.22, pan=(0.5, 0.43, 0.5, 0.40),
     cap=("left", "01 · 战果结算", "击溃敌方总部",
          "两段式结算演出\n先爆破，再弹出战果面板"))
@@ -111,14 +111,14 @@ add("victory", 5.4, img="debug/shots/v3/06_结算胜利.png",
 add("ch2", 4.0, kind="chapter", act="第二幕", num="02", title="十二场战役",
     sub="从波兰战役到冲绳战役", bg="promo/build/campaign_zh_fixed.png")
 CAM = "promo/build/campaign_zh_fixed.png"
-add("campaign", 8.0, img=CAM, rect=(606, 188, 1232, 693), zoom_to=0.026,
+add("campaign", 7.0, img=CAM, rect=(606, 188, 1232, 693), zoom_to=0.026,
     cap=("left", "02 · 战役模式", "12 场\n二战经典战役",
          "任选进攻或防守 · 固定卡组\n对手是 AI"))
-add("camp_detail", 6.0, img=CAM, rect=(606, 188, 1232, 693),
+add("camp_detail", 5.4, img=CAM, rect=(606, 188, 1232, 693),
     zoom_to=0.34, pan=(0.80, 0.57, 0.885, 0.535),
     cap=("left", "02 · 战役详情", "三块情报\n一目了然",
          "参战国家 · 历史背景 · 历史意义\n以及双方的固定阵容"))
-add("camp_fair", 5.8, img=CAM, rect=(606, 188, 1232, 693),
+add("camp_fair", 5.2, img=CAM, rect=(606, 188, 1232, 693),
     zoom_to=0.55, pan=(0.50, 0.50, 0.72, 0.88),
     cap=("left", "02 · 公平开局", "固定构成\n每局重洗",
          "双方卡组构成锁定历史配置\n每一局开打前重新洗牌"))
@@ -126,28 +126,28 @@ add("camp_fair", 5.8, img=CAM, rect=(606, 188, 1232, 693),
 # ============================== 第三幕 · 联机与大厅 ==============================
 add("ch3", 4.0, kind="chapter", act="第三幕", num="03", title="联机与大厅",
     sub="从快速匹配到走动式大厅", bg="debug/shots/lobby_pub_double.png")
-add("lobby", 5.8, img="debug/shots/lobby_pub_double.png",
+add("lobby", 5.2, img="debug/shots/lobby_pub_double.png",
     rect=(600, 140, 1210, 898), zoom_to=0.02,
     cap=("left", "03 · 联机对战", "快速匹配\n或邀请码进房",
          "可自建服务器或连主机地址\n快速匹配、建房、邀请码加入"))
 HALL = (560, 126, 1290, 806)
-add("hall_roam", 6.0, img="debug/shots/hall_v2/hall_01_roam.png",
+add("hall_roam", 5.2, img="debug/shots/hall_v2/hall_01_roam.png",
     rect=HALL, zoom_to=0.022,
     cap=("left", "03 · 休战大厅", "走动式大厅\n像走进房间",
          "移动自己的头像\n与在线玩家面对面"))
-add("hall_menu", 5.4, img="debug/shots/hall_v2/hall_02_menu.png",
+add("hall_menu", 4.8, img="debug/shots/hall_v2/hall_02_menu.png",
     rect=HALL, zoom_to=0.03, pan=(0.62, 0.45, 0.68, 0.50),
     cap=("left", "03 · 玩家互动", "点开头像\n就能互动",
          "查看资料 · 私聊 · 邀请对战"))
-add("hall_invite", 5.4, img="debug/shots/hall_v2/hall_03_invite.png",
+add("hall_invite", 4.8, img="debug/shots/hall_v2/hall_03_invite.png",
     rect=HALL, zoom_to=0.03, pan=(0.50, 0.42, 0.54, 0.48),
     cap=("left", "03 · 实时约战", "发出邀请\n即刻开局",
          "对方接受后直接进入对战\n无需交换房间号"))
-add("hall_chat", 5.4, img="debug/shots/hall_v2/hall_04_chat.png",
+add("hall_chat", 4.6, img="debug/shots/hall_v2/hall_04_chat.png",
     rect=HALL, zoom_to=0.024,
     cap=("left", "03 · 边打边聊", "实时聊天\n边打边聊",
          "大厅里打个招呼\n约好再开一局"))
-add("hall_wait", 5.2, img="debug/shots/hall_v2/hall_05_wait.png",
+add("hall_wait", 4.6, img="debug/shots/hall_v2/hall_05_wait.png",
     rect=HALL, zoom_to=0.024,
     cap=("left", "03 · 好友房", "开个房间\n等朋友来",
          "房间内等待与准备\n人齐即开局"))
@@ -155,52 +155,70 @@ add("hall_wait", 5.2, img="debug/shots/hall_v2/hall_05_wait.png",
 # ============================== 第四幕 · 个性与成长 ==============================
 add("ch4", 4.0, kind="chapter", act="第四幕", num="04", title="个性与成长",
     sub="主题 · 卡面 · 任务 · 段位", bg="debug/shots/theme_menu_frontline.png")
-add("gallery", 8.0, kind="gallery",
+add("gallery", 6.6, kind="gallery",
     cap=("left", "04 · 主题外观", "七套主题\n一键换装",
          "军绿 · 极地 · 沙场 · 日间\n还有钢蓝、冷钢、深夜"),
     items=[("debug/shots/theme_menu_frontline.png", "军绿", (126, 176, 122)),
            ("debug/shots/theme_menu_arctic.png", "极地", (112, 166, 224)),
            ("debug/shots/theme_menu_desert.png", "沙场", (214, 168, 100)),
            ("debug/shots/theme_menu_paper.png", "日间", (206, 202, 190))])
-add("theme_cfg", 5.4, img="debug/shots/theme_settings_frontline.png",
+add("theme_cfg", 4.8, img="debug/shots/theme_settings_frontline.png",
     rect=(590, 120, 1240, 886), zoom_to=0.02,
     cap=("left", "04 · 主题切换", "内置主题\n随点随换",
          "主题列表带缩略预览\n点一下立即生效"))
-add("uitpl_list", 5.4, img="debug/shots/19_models_list.png",
+add("uitpl_list", 4.8, img="debug/shots/19_models_list.png",
     rect=(590, 120, 1240, 886), zoom_to=0.022,
     cap=("left", "04 · 自定义模板", "配色模板\n复制就能改",
          "以现有配色为起点\n逐项调色，还能导入导出"))
-add("uitpl_edit", 5.4, img="debug/shots/20_model_copy_editor.png",
+add("uitpl_edit", 4.8, img="debug/shots/20_model_copy_editor.png",
     rect=(660, 86, 990, 889), zoom_to=0.02,
     cap=("left", "04 · 模板编辑", "二十余项配色\n逐条可调",
          "主色、面板、文字、按钮\n实时预览，一键保存并应用"))
-add("shop", 5.0, img="promo/shots/02_shop.png",
+add("shop", 4.6, img="promo/shots/02_shop.png",
     rect=(630, 78, 1155, 910), zoom_to=0.02,
     cap=("left", "04 · 商店与研发", "开卡包\n做战地研发",
          "金币与钻石两种货币\n按自己的节奏收集卡牌"))
-add("quests", 5.0, img="promo/shots/03_quests.png",
+add("quests", 4.6, img="promo/shots/03_quests.png",
     rect=(690, 86, 1050, 890), zoom_to=0.02,
     cap=("left", "04 · 每日任务", "每日任务\n打几局就有奖",
          "完成任务领取金币\n攒够了就开一包"))
-add("rank", 5.4, img="promo/shots/04_rank.png",
+add("rank", 4.5, img="promo/shots/04_rank.png",
     rect=(680, 86, 1070, 900), zoom_to=0.02,
     cap=("left", "04 · 段位天梯", "段位与天梯\n实力说话",
          "赛季段位与排行榜\n向更高的段位进发"))
 
+# ============================== 第五幕 · 持续进化 ==============================
+add("ch5", 4.0, kind="chapter", act="第五幕", num="05", title="持续进化",
+    sub="引擎 · 关键词 · 界面，一直在更新", bg="debug/shots/ui_v1820/01_menu.png")
+add("engine", 5.6, kind="features", bg="debug/shots/ui_v1820/01_menu.png",
+    cap=("left", "05 · 引擎升级", "更聪明的 AI\n更扎实的内核",
+         "评分式决策 · 胜率约 67%\n内核重构 · 缓存 · 日志落盘"),
+    items=[("智能 AI", "评分式决策取代启发式 · 胜率约 67%"),
+           ("五个新关键词", "隐蔽 · 抑制 · 控制 · 情报X · 流亡"),
+           ("内核与性能", "部署逻辑拆分 · 卡库缓存 · 卡池 262 张")])
+add("kw_search", 5.6, kind="fitimg", img="debug/shots/ui_v1820/03_keyword_search.png",
+    box=(690, 86, 920, 900),
+    cap=("left", "05 · 关键词", "34 条关键词\n随时可查",
+         "关键词说明窗支持实时搜索\n原版关键词全部落地"))
+add("ui_v2", 5.2, kind="fitimg", img="debug/shots/ui_v1820/01_menu.png",
+    box=(680, 110, 960, 860), zoom_to=0.022,
+    cap=("left", "05 · 界面质感", "界面全面打磨",
+         "主菜单标题柔光 · 入口卡细节\n自绘细长滚动条全面替换"))
+
 # ============================== 尾声 · 三语与开源 ==============================
-add("ch5", 4.0, kind="chapter", act="尾声", num="05", title="三语与开源",
+add("ch6", 4.0, kind="chapter", act="尾声", num="06", title="三语与开源",
     sub="中文 · English · 日本語", bg="debug/shots/campaign_en_02_list.png")
-add("lang_en", 5.6, img="debug/shots/campaign_en_02_list.png",
+add("lang_en", 5.0, img="debug/shots/campaign_en_02_list.png",
     rect=(566, 100, 1280, 853), zoom_to=0.02,
     cap=("left", "05 · 多语言", "中文 · English",
          "一键切换界面语言\n牌名与说明全量翻译"))
-add("lang_ja", 5.6, img="debug/shots/campaign_ja_03_detail.png",
+add("lang_ja", 5.0, img="debug/shots/campaign_ja_03_detail.png",
     rect=(566, 100, 1280, 853), zoom_to=0.02,
     cap=("left", "05 · 多语言", "日本語にも対応",
          "三语界面\n同一套游戏体验"))
-add("numbers", 6.8, kind="numbers",
-    tag="05 · 内容一览", head="一个免费开源的桌面卡牌游戏",
-    items=[("212", "张卡牌"), ("12", "场战役"), ("7", "套主题"), ("5", "种玩法"), ("3", "种语言")])
+add("numbers", 5.8, kind="numbers",
+    tag="06 · 内容一览", head="一个免费开源的桌面卡牌游戏",
+    items=[("262", "张卡牌"), ("12", "场战役"), ("34", "条关键词"), ("7", "套主题"), ("3", "种语言")])
 add("outro", 9.6)
 
 # 场景起始时间
@@ -523,7 +541,7 @@ def render_title(t):
     a = ease_out((t - 1.05) / 0.7)
     if a > 0.01:
         dy = (1 - a) * 14 * U
-        draw_tracked(d, cx, 660 * U + dy, "212 张卡牌 · 五大战区 · 人机与联机对战", F(36), GA(C_TEXT, a), tracking=2 * U)
+        draw_tracked(d, cx, 660 * U + dy, "262 张卡牌 · 五大战区 · 人机与联机对战", F(36), GA(C_TEXT, a), tracking=2 * U)
     a = ease_out((t - 1.40) / 0.7)
     if a > 0.01:
         dy = (1 - a) * 12 * U
@@ -538,7 +556,7 @@ def render_title(t):
         draw_tracked(d, cx, py + ph / 2, "3 分钟完整版", F(30), GA(C_GOLD, a), tracking=6 * U)
     a = ease_out((t - 2.25) / 0.6)
     if a > 0.01:
-        draw_tracked(d, cx, 968 * U, "v1.7.1.4  ·  Windows 桌面端  ·  完整介绍", F(24), GA(C_MUTE, a), tracking=3 * U)
+        draw_tracked(d, cx, 968 * U, "v1.8.1.1  ·  Windows 桌面端  ·  完整介绍", F(24), GA(C_MUTE, a), tracking=3 * U)
     return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
 
@@ -688,6 +706,76 @@ def render_numbers(key, t):
     return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
 
 
+def render_features(key, t):
+    """功能要点：左侧字幕 + 右侧三条要点卡片（依次入场）。"""
+    sc = S[key]
+    dur = sc["dur"]
+    bg = title_bg(sc.get("bg", "debug/shots/v3/01_常规.png"), brightness=0.28, tint=0.50)
+    frame = zoom_bg_frame(bg, clamp(t / dur), 0.05)
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    go = clamp((dur - 0.42 - t) / 0.32)
+
+    items = sc["items"]
+    n = len(items)
+    x0, w = 690 * U, 1060 * U
+    h, gap = 150 * U, 36 * U
+    total = n * h + (n - 1) * gap
+    y0 = (H - total) / 2
+    for i, (title, sub) in enumerate(items):
+        p = ease_out((t - 0.52 - i * 0.24) / 0.55)
+        if p <= 0.004:
+            continue
+        a = p * go
+        x = x0 + (1 - p) * 46 * U
+        y = y0 + i * (h + gap)
+        d.rounded_rectangle([x, y, x + w, y + h], radius=int(18 * U),
+                            fill=(22, 26, 34, int(228 * a)),
+                            outline=rgba(C_GOLD, 0.42 * a), width=2)
+        cx, cy, r = x + 74 * U, y + h / 2, 34 * U
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=rgba(C_GOLD, 0.14 * a),
+                  outline=rgba(C_GOLD, 0.9 * a), width=2)
+        d.text((cx, cy - 2 * U), str(i + 1), font=F(30), fill=rgba(C_GOLD, a), anchor="mm")
+        d.text((x + 134 * U, y + 46 * U), title, font=F(42), fill=rgba(C_TEXT, a), anchor="lm")
+        d.text((x + 134 * U, y + 104 * U), sub, font=F(28), fill=rgba(C_SUB, a), anchor="lm")
+
+    draw_caption_left(d, sc, t, dur, x=int(88 * U), ymid=H * 0.5, maxw=int(436 * U), go=go)
+    return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+
+
+def render_fitimg(key, t):
+    """完整显示截图（不裁切）：等比缩放居中于 box + 圆角 + 阴影，左侧字幕。"""
+    sc = S[key]
+    dur = sc["dur"]
+    src = Image.open(sc["img"]).convert("RGB")
+    bg = make_bg(src, brightness=0.34, tint=0.40)
+    prog = clamp(t / dur)
+    bw, bh = bg.size
+    ox = int((bw - W) / 2 + (prog - 0.5) * 60)
+    oy = int((bh - H) / 2 + (prog - 0.5) * 40)
+    frame = bg.crop((ox, oy, ox + W, oy + H))
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+
+    bx, by, bwid, bhei = [int(round(v * U)) for v in sc["box"]]
+    e = ease_io(prog)
+    z = 1.0 + sc.get("zoom_to", 0.03) * e
+    scale = min(bwid / src.width, bhei / src.height) * z
+    tw_, th_ = int(round(src.width * scale)), int(round(src.height * scale))
+    x0 = bx + (bwid - tw_) // 2
+    y0 = by + (bhei - th_) // 2
+    region = src.resize((tw_, th_), Image.Resampling.LANCZOS)
+    m = rounded_mask(tw_, th_, 20)
+    sh, pad = card_shadow(tw_, th_, radius=20)
+    frame.paste((0, 0, 0), (x0 - pad, y0 - pad + int(round(18 * U))), sh)
+    frame.paste(region, (x0, y0), m)
+    d = ImageDraw.Draw(overlay)
+    d.rounded_rectangle([x0, y0, x0 + tw_ - 1, y0 + th_ - 1], radius=20,
+                        outline=rgba(C_GOLD, 0.26), width=2)
+    go = clamp((dur - 0.42 - t) / 0.32)
+    draw_caption_left(d, sc, t, dur, x=int(88 * U), ymid=H * 0.5, maxw=int(436 * U), go=go)
+    return Image.alpha_composite(frame.convert("RGBA"), overlay).convert("RGB")
+
+
 def render_outro(t):
     dur = S["outro"]["dur"]
     bg = title_bg("debug/shots/hall_v2/hall_04_chat.png", brightness=0.30, tint=0.45)
@@ -708,7 +796,7 @@ def render_outro(t):
         draw_tracked(d, cx, 492 * U, "免费 · 开源 · Windows 桌面端", F(40), rgba(C_TEXT, a), tracking=4 * U)
     a = ease_out((t - 1.05) / 0.6)
     if a > 0.01:
-        draw_tracked(d, cx, 560 * U, "212 张卡牌 · 12 场战役 · 7 套主题 · 3 种语言", F(30), rgba(C_SUB, a), tracking=2 * U)
+        draw_tracked(d, cx, 560 * U, "262 张卡牌 · 12 场战役 · 34 条关键词 · 3 种语言", F(30), rgba(C_SUB, a), tracking=2 * U)
     a = ease_out((t - 1.35) / 0.6)
     if a > 0.01:
         pw, ph = 820 * U, 88 * U
@@ -719,7 +807,7 @@ def render_outro(t):
                      rgba(C_GOLD, a), tracking=1 * U)
     a = ease_out((t - 1.75) / 0.6)
     if a > 0.01:
-        draw_tracked(d, cx, 808 * U, "v1.7.1.4  ·  2026-12  ·  3 分钟完整版", F(26), rgba(C_MUTE, a), tracking=3 * U)
+        draw_tracked(d, cx, 808 * U, "v1.8.1.1  ·  2026-12  ·  3 分钟完整版", F(26), rgba(C_MUTE, a), tracking=3 * U)
     # 更新节奏声明（金色，位于版本号下方）
     a = ease_out((t - 2.05) / 0.6)
     if a > 0.01:
@@ -738,6 +826,8 @@ RENDERERS = {
     "outro": render_outro,
     "gallery": render_gallery,
     "numbers": render_numbers,
+    "features": render_features,
+    "fitimg": render_fitimg,
 }
 RENDERERS_BY_KEY = ("title", "outro")
 
@@ -746,7 +836,7 @@ def render_scene(key, t):
     kind = S[key].get("kind")
     if kind == "chapter":
         return render_chapter(key, t)
-    if kind in ("gallery", "numbers"):
+    if kind in ("gallery", "numbers", "features", "fitimg"):
         return RENDERERS[kind](key, t)
     if key in RENDERERS_BY_KEY:
         return RENDERERS[key](t)

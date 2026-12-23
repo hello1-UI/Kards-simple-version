@@ -107,6 +107,19 @@ SHA256 校验、可取消续传），或自己到 [发布页](https://github.com
 | `kards_host.py` | 大厅里「一键开服」拉起服务器子进程 |
 | `debug/` | 回归测试与打包/发版工具（非运行必需） |
 
+## 宣传片
+
+| 文件 | 内容 |
+|---|---|
+| `promo/KARDS_promo_3min.mp4` | 3 分钟完整版（1080p，v1.8.1.1 内容） |
+| `promo/KARDS_promo.mp4` | 60 秒横屏短片 |
+| `promo/KARDS_promo_vertical.mp4` | 60 秒竖屏版（1080×1920，9:16） |
+| `promo/KARDS_update_<ver>.mp4` + `_cover.png` | 版本更新短片（18~22 秒）：1713 / 1714 / 1715 / 1716 / 1717 / 1800 / 1810 / 1811 |
+
+全部视频纯本地渲染（PIL 逐帧 + 原创配乐），脚本：`debug/make_release_videos.py`（版本短片）、
+`debug/make_promo_long.py`（3 分钟长片）、`debug/make_promo.py`（60 秒）、`debug/make_promo_vertical.py`（竖屏）。
+每支片尾与游戏内更新窗口都带更新节奏声明。
+
 ## 测试
 
 ```bash
