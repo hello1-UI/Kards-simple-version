@@ -48,7 +48,11 @@ F11 可切换窗口化。
 
 ## 运行
 
-需要 Python 3.11+、tkinter 与 **pygame**：
+**发行包（`KARDS.zip` 绿色版 / `KARDS_SimpleVersion-Setup.zip` 安装器）自带 Python 运行时，无需安装 Python**，
+支持 **Windows 7 SP1 64 位 及更高版本**（Win7 需装 KB2533623；若提示缺少 `api-ms-win-crt-*.dll`，
+再装 UCRT 更新 KB2999226 或 VC++ 2015-2022 运行库）。
+
+源码运行需要 Python 3.11+、tkinter 与 **pygame**：
 
 ```bash
 pip install -r requirements.txt

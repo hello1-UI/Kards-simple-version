@@ -1,3 +1,20 @@
+# KARDS 简化版 v1.8.2.2
+
+## 🪟 exe 适配 Windows 7
+- 发行包改用 **Python 3.8.10 + PyInstaller 5.13.2** 构建（Python 3.9+ 与 PyInstaller 6 已不支持 Win7）：
+  `KARDS.exe`、`KARDS安装器.exe`、`KARDS卸载器.exe` 的 PE 子系统版本 5.2，可在 Windows 7 SP1 64 位直接运行。
+- 运行时按 **app-local 方式内置 UCRT**（46 个 DLL，取自 Windows SDK 可再发行包），
+  替换掉 PyInstaller 5 从本机 System32 收来的 Win10/11 版 `api-ms-win-*` / `ucrtbase.dll`（Win7 上会加载失败）。
+- 扁平 onedir 布局（PyInstaller 5，无 `_internal/`）：更新器、安装器、主题模板、自带服务器定位均已兼容两种布局；
+  从旧版（`_internal/` 布局）升级时会自动清掉旧目录残留。
+- 功能与 v1.8.2.1 完全一致（引擎优化全部保留）：262 卡池、每日签到、成就与对局记录、卡组分享码、战役、联机、自动更新。
+- ⚠ Windows 7 需 **SP1 64 位**，并装 KB2533623；若提示缺少 `api-ms-win-crt-*.dll`，装 UCRT 更新 KB2999226（或 VC++ 2015-2022 运行库）。
+
+## 🧪 验证
+- Python 3.8.10 下全套逻辑测试通过：test_engine_core 38、test_original 50、test_keywords 36、test_deckcode 39、test_i18n 17、
+  test_checkin 48、test_achievements 55、test_quests 55、test_guest 38、test_forfeit 30、test_engine_perf 104、test_campaign 96、test_rank 105。
+- Win7 构建产物自检：`--smoke` / `--host-selftest` / `--board-smoke` 全部 rc=0。
+
 # KARDS 简化版 v1.8.2.1
 
 ## ⚙️ 引擎处理优化（纯性能优化：规则、数值、随机结果完全不变）

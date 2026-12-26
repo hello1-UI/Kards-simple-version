@@ -6,13 +6,17 @@
   图形模式启动时 FreeConsole() 自己把黑框藏掉。
 """
 import os
+import sys
 
 # SPECPATH 由 PyInstaller 注入，等于「spec 文件所在目录」（已是绝对路径）。
 # 项目根 = 它再往上一层。
 ROOT = os.path.dirname(SPECPATH)
+sys.path.insert(0, SPECPATH)
+import spec_compat as _spec
+_PYI_MAJOR = _spec.pyinstaller_major()
 
-a = Analysis(
-    [os.path.join(ROOT, 'apk', 'uninstall.py')],
+_A_KW = dict(
+    scripts=[os.path.join(ROOT, 'apk', 'uninstall.py')],
     pathex=[ROOT],
     binaries=[],
     datas=[],
@@ -22,8 +26,10 @@ a = Analysis(
     runtime_hooks=[],
     excludes=['unittest', 'pydoc', 'doctest', 'test'],
     noarchive=False,
-    optimize=0,
 )
+_A_KW.update(_spec.analysis_kwargs(_PYI_MAJOR))
+a = Analysis(**_A_KW)
+_spec.patch_ucrt_binaries(a, _PYI_MAJOR)
 pyz = PYZ(a.pure)
 
 exe = EXE(

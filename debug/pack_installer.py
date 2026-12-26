@@ -9,6 +9,7 @@
 同时保留源码版 install.py / uninstall.py，方便想用 Python 跑的用户。
 """
 import os
+import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -85,7 +86,10 @@ README = """KARDS 简化版 —— 安装说明
 
 def main():
     # 发布包以 exe 为主；源码作为可选补充一起塞进去
-    tools = os.path.join(ROOT, "pyinst", "dist_tools")
+    # 可选参数: [工具目录] [输出 zip]（Win7 构建用 dist_tools_win7）
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    tools = args[0] if args else os.path.join(ROOT, "pyinst", "dist_tools")
+    out = args[1] if len(args) > 1 else OUT
     files = [
         (os.path.join(tools, "KARDS安装器.exe"), "KARDS安装器.exe"),
         (os.path.join(tools, "KARDS卸载器.exe"), "KARDS卸载器.exe"),
@@ -96,15 +100,15 @@ def main():
         if not os.path.isfile(src):
             raise SystemExit(f"缺少文件: {src}\n（exe 请先运行 python debug/build_tools.py）")
 
-    with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for src, arc in files:
             z.write(src, arc)
         z.writestr("安装说明.txt", README)
 
-    print(f"打包完成: {OUT}")
-    print(f"大小: {os.path.getsize(OUT) / 1048576:.1f} MB")
+    print(f"打包完成: {out}")
+    print(f"大小: {os.path.getsize(out) / 1048576:.1f} MB")
     print("内容:")
-    with zipfile.ZipFile(OUT) as z:
+    with zipfile.ZipFile(out) as z:
         for info in z.infolist():
             print(f"  {info.filename:24s} {info.file_size / 1048576:>7.1f} MB")
 

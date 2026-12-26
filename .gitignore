@@ -9,6 +9,7 @@ pyinst/build_*/
 pyinst/dist/
 pyinst/dist_*/
 pyinst/dist_tools/
+pyinst/dist_tools_*/
 
 # 分发包（本地打包后自行上传 Release）
 KARDS.zip

@@ -6,6 +6,14 @@
 这样无论从哪个工作目录执行 pyinstaller，结果都一致。
 """
 import os
+import sys
+
+# Win7 兼容构建用 PyInstaller 5.13.x（6.x 不再支持 Win7）；两代 spec 参数有差异，
+# 统一交给同目录的 spec_compat（optimize 参数 + UCRT app-local 替换）
+sys.path.insert(0, SPECPATH)
+import spec_compat as _spec
+
+_PYI_MAJOR = _spec.pyinstaller_major()
 
 # SPECPATH 由 PyInstaller 注入，等于「spec 文件所在目录」（已是绝对路径）。
 # 项目根 = 它再往上一层。不要再套 abspath，那会多剥一层目录。
@@ -38,8 +46,8 @@ _MODEL_DIR = os.path.join(ROOT, "models")
 if os.path.isdir(_MODEL_DIR):
     _ASSET_ITEMS.append((_MODEL_DIR, "models"))
 
-a = Analysis(
-    [os.path.join(ROOT, 'KARDS.py')],
+_ANALYSIS_KW = dict(
+    scripts=[os.path.join(ROOT, 'KARDS.py')],
     pathex=[ROOT],
     binaries=[],
     datas=[
@@ -71,8 +79,11 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[],
     noarchive=False,
-    optimize=0,
 )
+_ANALYSIS_KW.update(_spec.analysis_kwargs(_PYI_MAJOR))
+a = Analysis(**_ANALYSIS_KW)
+# Win7 构建（PyInstaller 5）：把 System32 版 UCRT 换成 SDK 可再发行文件
+_spec.patch_ucrt_binaries(a, _PYI_MAJOR)
 pyz = PYZ(a.pure)
 
 exe = EXE(

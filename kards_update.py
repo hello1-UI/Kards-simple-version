@@ -559,18 +559,31 @@ def has_meipass():
 def can_self_update():
     """能否就地更新；返回「应该被覆盖的目录」。
 
-    · **onedir 打包**：exe 与 _internal/ 是分开的。
+    · **onedir 打包（PyInstaller 6）**：exe 与 _internal/ 是分开的。
       资源在 `_internal/`，所以数据文件（kards_server.py）要往 `_internal/` 里放；
       但 exe 本身在上一层，重启要靠那一层。这里返回 `_internal/`，
       调用方再用 `restart_dir()` 拿 exe 所在的目录。
+    · **onedir 打包（PyInstaller 5 / Win7 兼容构建）**：扁平布局，没有 _internal/，
+      exe 和数据文件同级 → 返回 exe 所在目录。
     · **源码运行**：返回源码目录（避免把 AppData 用户数据目录当程序目录）。
     """
     if has_meipass():
         # onefile：临时目录不可写/会被清掉，不能就地更新
         return None
     if getattr(sys, "frozen", False):
-        exe = os.path.abspath(sys.executable)
-        exe_dir = os.path.dirname(exe)
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        # PyInstaller 5（Win7 兼容构建）是扁平布局：_MEIPASS 就是 exe 目录；
+        # PyInstaller 6 是 _internal 布局：_MEIPASS 指向 exe_dir/_internal。
+        # 以 _MEIPASS 为准，避免升级后残留的旧 _internal/ 把扁平版误认成 6.x 布局。
+        mei = getattr(sys, "_MEIPASS", None)
+        if mei:
+            mei_abs = os.path.abspath(mei)
+            try:
+                rel = os.path.relpath(mei_abs, exe_dir)
+            except ValueError:
+                rel = ".."
+            if not rel.startswith(".."):
+                return mei_abs
         internal = os.path.join(exe_dir, "_internal")
         return internal if os.path.isdir(internal) else exe_dir
     return os.path.dirname(os.path.abspath(sys.argv[0] if sys.argv else __file__))
@@ -806,6 +819,9 @@ def write_update_bat(pid=None, exe=None, args=None, staged=None, restart=True):
             f'if errorlevel 1 (\r\n'
             f'  echo UPDATE_COPY_FAILED > "{os.path.join(tempfile.gettempdir(), f"kards_update_{pid}.fail")}"\r\n'
             f') else (\r\n'
+            # 新包是扁平布局（PyInstaller 5 / Win7 构建，staged 里没有 _internal）
+            # 时，顺手清掉旧版 PyInstaller 6 留下的 _internal/ 残留
+            f'  if not exist "{staged_norm}\\_internal" if exist "{exe_dir}\\_internal" rd /s /q "{exe_dir}\\_internal"\r\n'
             f'  rd /s /q "{staged_norm}" >NUL 2>NUL\r\n'
             f')\r\n'
         )

@@ -65,8 +65,11 @@ print(f"   KARDS.exe 存在 = {os.path.isfile(exe)}")
 listing = sorted(os.listdir(target))[:6]
 print(f"   根目录内容 = {listing}")
 
-server_py = os.path.join(target, "_internal", "kards_server.py")
-print(f"   自带服务器脚本 = {os.path.isfile(server_py)}")
+# 布局随 PyInstaller 版本而异：6.x 在 _internal/，5.x（Win7 构建）与 exe 同级
+server_py = next((os.path.join(target, p) for p in
+                  ("kards_server.py", os.path.join("_internal", "kards_server.py"))
+                  if os.path.isfile(os.path.join(target, p))), None)
+print(f"   自带服务器脚本 = {bool(server_py)}  ({server_py})")
 
 assert os.path.isfile(exe), "解压后找不到 KARDS.exe"
 

@@ -25,6 +25,12 @@ CANDIDATES = pyfind.candidates()
 
 
 def pick_python():
+    # 允许显式指定解释器（Win7 兼容构建用 Python 3.8 + PyInstaller 5.13）
+    forced = os.environ.get("KARDS_BUILD_PY")
+    if forced:
+        if os.path.isfile(forced):
+            return forced
+        raise SystemExit(f"KARDS_BUILD_PY 不存在: {forced}")
     for p in CANDIDATES:
         if os.path.isfile(p):
             try:
@@ -80,7 +86,8 @@ def check_game_zip():
             ver = (z.read("KARDS/VERSION.txt").decode("utf-8", "replace").strip()
                    if "KARDS/VERSION.txt" in names else None)
             n_models = len([n for n in names
-                            if n.startswith("KARDS/_internal/models/")
+                            if (n.startswith("KARDS/_internal/models/")
+                                or n.startswith("KARDS/models/"))
                             and n.endswith(".json")])
     except Exception as e:                 # noqa: BLE001
         print(f"⚠ KARDS.zip 读取失败: {e}")

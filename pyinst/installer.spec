@@ -6,11 +6,15 @@
 """
 import os
 import re
+import sys
 import tempfile
 
 # SPECPATH 由 PyInstaller 注入，等于「spec 文件所在目录」（已是绝对路径）。
 # 项目根 = 它再往上一层。
 ROOT = os.path.dirname(SPECPATH)
+sys.path.insert(0, SPECPATH)
+import spec_compat as _spec
+_PYI_MAJOR = _spec.pyinstaller_major()
 
 # 内置 UI 模板塞进安装器 exe（几十 KB）：界面上能显示「N 套配色」，
 # 也为将来「离线安装」留路。运行时落在 sys._MEIPASS/models。
@@ -40,8 +44,8 @@ if _VER:
     with open(_VER_FILE, "w", encoding="utf-8") as f:
         f.write(_VER)
 
-a = Analysis(
-    [os.path.join(ROOT, 'apk', 'install.py')],
+_A_KW = dict(
+    scripts=[os.path.join(ROOT, 'apk', 'install.py')],
     pathex=[ROOT],
     binaries=[],
     datas=[(MODELS, 'models')] + ([(_VER_FILE, '.')] if _VER_FILE else []),
@@ -51,8 +55,10 @@ a = Analysis(
     runtime_hooks=[],
     excludes=['unittest', 'pydoc', 'doctest', 'test'],
     noarchive=False,
-    optimize=0,
 )
+_A_KW.update(_spec.analysis_kwargs(_PYI_MAJOR))
+a = Analysis(**_A_KW)
+_spec.patch_ucrt_binaries(a, _PYI_MAJOR)
 pyz = PYZ(a.pure)
 
 exe = EXE(
