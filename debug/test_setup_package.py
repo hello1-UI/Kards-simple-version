@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """安装器发布包端到端验收：模拟真实用户「解压 → 安装 → 跑游戏 → 卸载」
 
-用法: python debug/test_setup_package.py
+用法: python debug/test_setup_package.py [Setup.zip 路径]
+      （默认测仓库根的 KARDS_SimpleVersion-Setup.zip；Win7 构建可传
+        pyinst/dist_win7/KARDS_SimpleVersion-Setup_win7.zip）
 """
 import os
 import shutil
@@ -14,6 +16,8 @@ import zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 ZIP = os.path.join(ROOT, "KARDS_SimpleVersion-Setup.zip")
+if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
+    ZIP = os.path.abspath(sys.argv[1])
 
 PASS, FAIL = [], []
 

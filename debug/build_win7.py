@@ -140,6 +140,9 @@ def run(cmd, cwd=ROOT, timeout=900):
 
 
 def build_spec(py, spec, dist, work):
+    # PyInstaller 5 在 workpath 不存在时不会自己建子目录（会报 base_library.zip 找不到）
+    os.makedirs(work, exist_ok=True)
+    os.makedirs(dist, exist_ok=True)
     run([py, "-m", "PyInstaller", spec, "--distpath", dist,
          "--workpath", work, "--noconfirm"])
 
