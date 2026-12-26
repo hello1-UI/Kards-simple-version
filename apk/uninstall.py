@@ -170,19 +170,35 @@ def remove_registry():
 def _spawn_detached(cmd, cwd=None):
     """启动一个脱离当前进程的子进程（父进程退出后仍继续运行）。
 
-    Windows 上只用 DETACHED_PROCESS + CREATE_NEW_PROCESS_GROUP，
-    **不要**混用 CREATE_NO_WINDOW（两者语义冲突会导致进程起不来）。
+    Windows 上用 CREATE_NO_WINDOW + CREATE_NEW_PROCESS_GROUP：
+      - CREATE_NO_WINDOW 让子进程不共用父进程的控制台，父进程（或控制台
+        窗口）退出不会把它带走；单独用它即可，**不要**再混 DETACHED_PROCESS
+        （两个标志语义冲突）。
+      - ⚠ 不能用 DETACHED_PROCESS：PyInstaller 5 onefile 的 exe 被
+        DETACHED_PROCESS 启动后，跑约 1-2 秒会以 0xC000013A 静默退出
+        （实测 python 源码进程 / cmd.exe 不受影响，只有 onefile exe 会死），
+        `--gc` 后台清理因此从未执行。
 
     ⚠ 必须清洗 _MEIPASS2/_PYI_* 环境变量：onefile 父进程会把它们传给
     子进程，PyInstaller bootloader 见到就跳过解压、直接复用父进程的
     _MEI 目录 —— 父进程一退出就删掉该目录，子进程的 Python 运行时
-    凭空消失，静默死亡（后台清理"从未执行"的根因，竞态所以偶发）。
+    凭空消失，静默死亡。
     """
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("_MEI") and not k.startswith("_PYI")}
     flags = 0
-    flags |= getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+    flags |= getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+    log = os.environ.get("KARDS_SPAWN_LOG")
+    if log:
+        try:
+            fh = open(log, "ab")
+            return subprocess.Popen(
+                cmd, cwd=cwd, close_fds=True, env=env,
+                stdin=subprocess.DEVNULL, stdout=fh, stderr=fh,
+                creationflags=flags)
+        except OSError:
+            pass
     return subprocess.Popen(
         cmd, cwd=cwd, close_fds=True, env=env,
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
