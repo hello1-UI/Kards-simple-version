@@ -1,3 +1,20 @@
+# KARDS 简化版 v1.8.2.4
+
+## 🪟 Win7：启动前自检 Tcl/Tk 运行库，缺文件时给中文提示
+- 现场报错：Win7 上运行 `KARDS.exe` 弹
+  `Failed to execute script 'KARDS' ... _tkinter.TclError: Can't find a usable init.tcl in the following directories: {…\KARDS\tcl} …`。
+- **原因**：不是 Win7 系统问题，也不是缺微软补丁，而是运行目录里的 Tcl 运行库不完整 ——
+  `KARDS.exe` 同目录的 `tcl\init.tcl`（以及 `tk\tk.tcl`、`tcl8\…`）缺失。常见于：只复制了 `KARDS.exe`、
+  解压中断/未解压完、在旧目录上不完整覆盖。官方 `KARDS.zip` 本身是完整的（含 825 个 `tcl/` 文件）。
+- **修复**：`KARDS.exe` 启动进入界面前自检 `tcl/init.tcl`、`tk/tk.tcl`；缺失或 Tcl 初始化失败时，
+  弹中文对话框写明缺什么、当前目录在哪，并提示「把 `KARDS.zip` **完整解压到新目录**（tcl、tk、tcl8
+  等文件夹必须和 KARDS.exe 同层），或用安装器重新安装」，不再抛英文 Tcl panic 栈。
+- **遇到该报错的恢复办法**：删除 `KARDS.exe` 所在整个目录，重新完整解压 `KARDS.zip`（或重新运行安装器），
+  不要只把 `KARDS.exe` 拷进旧目录。
+- 其余与 v1.8.2.3 完全一致（Python 3.7.9 + PyInstaller 5.13.2、46 个 SDK UCRT、PE 5.2、扁平布局，Win7 仅需 SP1 64 位）。
+- 自检：`test_win7_compat` 14/14；3.7.9 冻结包 `--smoke` / `--host-selftest` / `--board-smoke` / `--check-music` 全部 rc=0；
+  实测删除 `tcl/init.tcl` 的副本启动会弹「文件不完整」中文提示；`test_uninstaller_exe` 8/8、`test_setup_package` 17/17、`_e2e_update_check` OK。
+
 # KARDS 简化版 v1.8.2.3
 
 ## 🪟 Win7 修复：未打 KB2533623 的 Windows 7 SP1 直接可运行
