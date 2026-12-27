@@ -8662,6 +8662,41 @@ def host_selftest():
     return 0
 
 
+def _missing_tk_runtime():
+    """打包后自检 Tcl/Tk 数据文件（_MEIPASS/tcl/init.tcl、_MEIPASS/tk/tk.tcl）。
+
+    PyInstaller 的 rthook 只检查 tcl/tk **目录是否存在**；若目录在但 init.tcl
+    缺失（解压中断 / 只拷了 exe / 旧目录半覆盖），tk.Tk() 会抛英文 Tcl panic
+    「Can't find a usable init.tcl in the following directories ...」。提前查出来，
+    弹中文提示让用户重新完整解压。源码运行（无 _MEIPASS）不查。
+    """
+    base = getattr(sys, "_MEIPASS", None)
+    if not base or not os.path.isdir(base):
+        return []
+    return ["/".join(rel) for rel in (("tcl", "init.tcl"), ("tk", "tk.tcl"))
+            if not os.path.isfile(os.path.join(base, *rel))]
+
+
+def _report_broken_tk(reason):
+    """Tcl/Tk 运行库不完整：用原生弹窗给出中文指引（此时 tkinter 用不了）。"""
+    where = os.path.dirname(os.path.abspath(sys.executable))
+    msg = (f"程序文件不完整：{reason}。\n\n"
+           "常见原因：解压中断、只复制了 KARDS.exe，或在旧目录上不完整覆盖。\n"
+           "请把 KARDS.zip 完整解压到一个新目录（tcl、tk、tcl8 等文件夹必须和 "
+           "KARDS.exe 在同一层），或用安装器重新安装。\n\n"
+           f"当前目录：{where}")
+    try:
+        print("[启动] " + msg)
+    except Exception:                            # noqa: BLE001
+        pass
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(
+            None, msg, f"{APP_TITLE} · 文件不完整", 0x10)   # MB_ICONERROR
+    except Exception:                            # noqa: BLE001
+        pass
+
+
 def main():
     core.setup_error_log()
     if "--server" in sys.argv:
@@ -8720,7 +8755,16 @@ def main():
             kards_musicpack.ensure_extracted_gui()
         except Exception:                       # noqa: BLE001
             pass                                # 解压失败绝不能拦住进游戏
-    app = App()
+    missing = _missing_tk_runtime()
+    if missing:
+        _report_broken_tk("缺少 Tcl/Tk 运行库 " + "、".join(missing))
+        return
+    try:
+        app = App()
+    except tk.TclError as exc:
+        # 兜底：tcl/init.tcl 在但加载失败（文件损坏 / 权限等）也给中文提示
+        _report_broken_tk("Tcl/Tk 初始化失败（" + str(exc).splitlines()[0][:120] + "）")
+        return
     app.mainloop()
 
 
