@@ -1,3 +1,21 @@
+# KARDS 简化版 v1.8.2.3
+
+## 🪟 Win7 修复：未打 KB2533623 的 Windows 7 SP1 直接可运行
+- **问题**：v1.8.2.2 在 Win7 上启动 `KARDS.exe` 报
+  `ImportError: DLL load failed while importing pyexpat: 参数错误`
+  （PyInstaller rthook `pyi_rth_pkgres` → `pkg_resources` → `plistlib` → `xml.parsers.expat`）。
+- **根因**：Python 3.8 加载扩展模块固定使用 `LoadLibraryExW(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR)`，
+  这两个标志由 Win7 补丁 **KB2533623**（或被其替代的 KB3063858 / 后续汇总更新）引入；
+  未打补丁的 Win7 SP1 上返回 `ERROR_INVALID_PARAMETER`（参数错误），任何 `.pyd` 导入都会失败，并非缺文件或打包错误。
+- **修复**：Win7 构建链改用 **Python 3.7.9 + PyInstaller 5.13.2**（3.7 用 `LOAD_WITH_ALTERED_SEARCH_PATH`，Win7 SP1 原生支持）。
+  现在 Win7 只需 **SP1 64 位**即可直接运行，**不再要求安装 KB2533623**；仍保留 app-local UCRT（46 个 SDK DLL）、
+  PE 5.2 扁平布局与全部 v1.8.2.2 功能。
+- 若仍看到「参数错误」提示，说明运行的是旧包 v1.8.2.2：换用本版 `KARDS.zip` / 安装器即可（或自行安装 KB3063858）。
+- 仍建议：Win7 缺 `api-ms-win-crt-*.dll` 时装 KB2999226 或 VC++ 2015-2022 运行库。
+- 自检：`test_win7_compat` 14/14；Python 3.7.9 下核心逻辑测试全过（engine_core 38、original 50、keywords 36、deckcode 39、
+  i18n 17、checkin 48、achievements 55、quests 55、guest 38、forfeit 30、engine_perf 104、campaign 96、rank 105、account 15）；
+  3.7.9 冻结包 `--smoke` / `--host-selftest` / `--board-smoke` / `--check-music` 全部 rc=0。
+
 # KARDS 简化版 v1.8.2.2
 
 ## 🪟 exe 适配 Windows 7
@@ -8,7 +26,10 @@
 - 扁平 onedir 布局（PyInstaller 5，无 `_internal/`）：更新器、安装器、主题模板、自带服务器定位均已兼容两种布局；
   从旧版（`_internal/` 布局）升级时会自动清掉旧目录残留。
 - 功能与 v1.8.2.1 完全一致（引擎优化全部保留）：262 卡池、每日签到、成就与对局记录、卡组分享码、战役、联机、自动更新。
-- ⚠ Windows 7 需 **SP1 64 位**，并装 KB2533623；若提示缺少 `api-ms-win-crt-*.dll`，装 UCRT 更新 KB2999226（或 VC++ 2015-2022 运行库）。
+- 卸载器后台清理修复：`DETACHED_PROCESS` 启动 PyInstaller 5 单文件 exe 会 0xC000013A 静默退出，
+  改用 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` 后 `--gc` 能正常删除安装目录。
+- ⚠ 本版基于 Python 3.8，**Win7 需 KB2533623（或 KB3063858）**，否则启动报「参数错误」—— 已在 v1.8.2.3 用 Python 3.7.9 根治。
+- 自检：`test_win7_compat` 14/14；`test_uninstaller_exe` 8/8；`test_setup_package` 17/17；`_e2e_update_check` OK。
 
 ## 🧪 验证
 - Python 3.8.10 下全套逻辑测试通过：test_engine_core 38、test_original 50、test_keywords 36、test_deckcode 39、test_i18n 17、

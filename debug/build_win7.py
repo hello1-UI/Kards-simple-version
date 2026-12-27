@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Win7 兼容构建：KARDS.exe + 安装器 + 卸载器（Python 3.8 + PyInstaller 5.13）
+"""Win7 兼容构建：KARDS.exe + 安装器 + 卸载器（Python 3.7 + PyInstaller 5.13）
 
 为什么单独一条构建线：
-  · Windows 7 最高只能跑 Python 3.8（3.9+ 要求 Win8.1+）
+  · Windows 7 最高只能跑 Python 3.8（3.9+ 要求 Win8.1+）；但 **3.8 的扩展模块加载
+    强依赖 Windows 7 补丁 KB2533623**（LOAD_LIBRARY_SEARCH_* 标志），未打该补丁的
+    Win7 SP1 上 import 任何 .pyd（pyexpat 等）都会报「DLL load failed ... 参数错误」。
+    所以 Win7 构建改用 **Python 3.7.9**（最后一个自带官方安装器、且不依赖该补丁的版本）。
   · PyInstaller 6.x 不再支持 Win7（最后一个支持 Win7 的是 5.13.2）
   · PyInstaller 5 的 onedir 是**扁平布局**（没有 _internal/），且会把本机
     System32 的 UCRT 拷进产物 —— spec_compat.py 会换成 SDK 可再发行版本
@@ -21,9 +24,9 @@
     pyinst/dist_win7/KARDS_win7.zip
     pyinst/dist_win7/KARDS_SimpleVersion-Setup_win7.zip
 
-构建解释器（Python 3.8 + tkinter + PyInstaller 5.13 + pygame）的查找顺序：
-  1. 环境变量 KARDS_PY38
-  2. 常见安装路径 / uv 管理的 Python 3.8（带 tkinter 的优先）
+构建解释器（Python 3.7 + tkinter + PyInstaller 5.13 + pygame）的查找顺序：
+  1. 环境变量 KARDS_PY37（兼容旧名 KARDS_PY38）
+  2. 常见安装路径 / venv 管理的 Python 3.7（带 tkinter 的优先）
 """
 import glob
 import os
@@ -48,23 +51,28 @@ PROBE_CODE = (
 
 def _python_candidates():
     out = []
-    env = os.environ.get("KARDS_PY38")
-    if env:
-        out.append(env)
+    for env_name in ("KARDS_PY37", "KARDS_PY38"):
+        env = os.environ.get(env_name)
+        if env:
+            out.append(env)
     local = os.environ.get("LOCALAPPDATA", "")
     if local:
-        out.append(os.path.join(local, "Programs", "Python", "Python38", "python.exe"))
+        out.append(os.path.join(local, "Programs", "Python", "Python37", "python.exe"))
     for base in (os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", "")):
         if base:
-            out.append(os.path.join(base, "Python38", "python.exe"))
-    out.append(r"C:\Python38\python.exe")
+            out.append(os.path.join(base, "Python37", "python.exe"))
+    out.append(r"C:\Python37\python.exe")
     for pat in (
+        os.path.join(os.environ.get("USERPROFILE", ""), ".workbuddy", "venvs",
+                     "kards-win7-py37", "Scripts", "python.exe"),
         os.path.join(os.environ.get("USERPROFILE", ""), ".workbuddy", "venvs",
                      "kards-win7*", "Scripts", "python.exe"),
         os.path.join(os.environ.get("USERPROFILE", ""), ".workbuddy", "binaries",
+                     "python", "versions", "3.7*", "python.exe"),
+        os.path.join(os.environ.get("USERPROFILE", ""), ".workbuddy", "binaries",
                      "python", "versions", "3.8*", "python.exe"),
-        os.path.join(os.environ.get("APPDATA", ""), "uv", "python", "cpython-3.8*", "python.exe"),
-        os.path.join(os.environ.get("USERPROFILE", ""), ".local", "bin", "python3.8.exe"),
+        os.path.join(os.environ.get("APPDATA", ""), "uv", "python", "cpython-3.7*", "python.exe"),
+        os.path.join(os.environ.get("USERPROFILE", ""), ".local", "bin", "python3.7.exe"),
     ):
         out.extend(sorted(glob.glob(pat), reverse=True))
     seen, uniq = set(), []
@@ -80,7 +88,10 @@ def _python_candidates():
 
 
 def pick_python():
-    """找一个 Python 3.8 + tkinter + pygame + PyInstaller 5.x 的解释器"""
+    """找一个 Python 3.7 + tkinter + pygame + PyInstaller 5.x 的解释器
+
+    ⚠ 3.8 在未打 KB2533623 的 Win7 上加载 .pyd 会报「参数错误」，故要求 3.7。
+    """
     tried = []
     probe_env = dict(os.environ)
     probe_env["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"      # 别让 pygame 横幅污染探测输出
@@ -101,14 +112,14 @@ def pick_python():
         if not info or len(info) != 2:
             continue
         ver, pyi = info
-        if ver != "3.8":
-            tried.append((p, [f"Python {ver}（需要 3.8）"]))
+        if ver != "3.7":
+            tried.append((p, [f"Python {ver}（需要 3.7：3.8 依赖 KB2533623，未打补丁的 Win7 加载 .pyd 会报参数错误）"]))
             continue
         if not pyi.startswith("5."):
             tried.append((p, [f"PyInstaller {pyi}（需要 5.x，Win7 只支持到 5.13.2）"]))
             continue
         return p, pyi
-    msg = ["找不到可用的 Win7 构建解释器（Python 3.8 + tkinter + pygame + PyInstaller 5.x）。"]
+    msg = ["找不到可用的 Win7 构建解释器（Python 3.7 + tkinter + pygame + PyInstaller 5.x）。"]
     if tried:
         msg.append("已检查：")
         for p, why in tried[:6]:
@@ -116,10 +127,10 @@ def pick_python():
     msg += [
         "",
         "准备方法（任选其一）：",
-        "  1) 用带 tkinter 的官方 Python 3.8.10，然后：",
-        "       <python3.8> -m pip install pyinstaller==5.13.2 pygame",
+        "  1) 用带 tkinter 的官方 Python 3.7.9（最后一个自带安装器的 3.7），然后：",
+        "       <python3.7> -m pip install pyinstaller==5.13.2 pygame",
         "  2) 已有环境时用环境变量指定：",
-        "       set KARDS_PY38=D:\\path\\to\\python38\\python.exe",
+        "       set KARDS_PY37=D:\\path\\to\\python37\\python.exe",
         "  3) 安装 Windows 10/11 SDK（提供 Win7 可用的 UCRT 可再发行 DLL；",
         "     也可用 KARDS_UCRT_DIR 指向 ucrtbase.dll 所在目录）",
     ]
@@ -153,8 +164,8 @@ def verify_game(py):
     exe = os.path.join(game_dir, "KARDS.exe")
     if not os.path.isfile(exe):
         raise SystemExit(f"缺少产物: {exe}")
-    if not os.path.isfile(os.path.join(game_dir, "python38.dll")):
-        raise SystemExit("产物里没有 python38.dll —— 不是预期的 Python 3.8 构建")
+    if not os.path.isfile(os.path.join(game_dir, "python37.dll")):
+        raise SystemExit("产物里没有 python37.dll —— 不是预期的 Python 3.7 构建")
     if os.path.isdir(os.path.join(game_dir, "_internal")):
         raise SystemExit("PyInstaller 5 不应生成 _internal/（请检查是否误用了 PyInstaller 6）")
     env = dict(os.environ)
@@ -166,7 +177,7 @@ def verify_game(py):
     if r.returncode != 0:
         print(r.stderr or "")
         raise SystemExit(f"KARDS.exe --smoke 失败（rc={r.returncode}）")
-    print("    布局/自检 OK（扁平 onedir + python38.dll）")
+    print("    布局/自检 OK（扁平 onedir + python37.dll）")
 
 
 def main():

@@ -49,8 +49,11 @@ F11 可切换窗口化。
 ## 运行
 
 **发行包（`KARDS.zip` 绿色版 / `KARDS_SimpleVersion-Setup.zip` 安装器）自带 Python 运行时，无需安装 Python**，
-支持 **Windows 7 SP1 64 位 及更高版本**（Win7 需装 KB2533623；若提示缺少 `api-ms-win-crt-*.dll`，
-再装 UCRT 更新 KB2999226 或 VC++ 2015-2022 运行库）。
+支持 **Windows 7 SP1 64 位 及更高版本**。Win7 发行包用 **Python 3.7.9** 构建，**不需要**装 KB2533623 等额外补丁
+（Python 3.8 才依赖该补丁的 `LOAD_LIBRARY_SEARCH_*` 标志；若启动报
+`ImportError: DLL load failed while importing pyexpat / _socket: 参数错误`，说明用的是旧的 1.8.2.2 包，
+升级到 1.8.2.3 即可，或自行安装 KB2533623 / KB3063858）。
+若提示缺少 `api-ms-win-crt-*.dll`，再装 UCRT 更新 KB2999226 或 VC++ 2015-2022 运行库。
 
 源码运行需要 Python 3.11+、tkinter 与 **pygame**：
 

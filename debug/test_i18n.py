@@ -117,9 +117,15 @@ def main():
                 if not is_t or not node.args:
                     continue
                 arg = node.args[0]
-                if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+                # Python 3.8+ 字符串字面量是 ast.Constant；3.7（Win7 构建用）是 ast.Str
+                if isinstance(arg, ast.Constant):
+                    key = arg.value
+                elif isinstance(arg, ast.Str):      # pragma: no cover - 3.7 兼容
+                    key = arg.s
+                else:
                     continue
-                key = arg.value
+                if not isinstance(key, str):
+                    continue
                 if key.startswith("__") and key.endswith("__"):
                     continue          # dunder = 测试夹具，不是真文案键
                 used.setdefault(key, []).append(rel)

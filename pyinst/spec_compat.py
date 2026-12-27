@@ -2,9 +2,10 @@
 """spec_compat —— 让 pyinst/*.spec 同时兼容 PyInstaller 5.13（Win7 构建）与 6.x（现行构建）
 
 背景：
-  · Windows 7 只能跑 Python 3.8 + PyInstaller 5.13.x（PyInstaller 6 / Python 3.9+ 已不支持 Win7）
+  · Windows 7 只能跑 Python ≤3.8 + PyInstaller 5.13.x（PyInstaller 6 / Python 3.9+ 已不支持 Win7）
+    本仓库 Win7 构建用 Python 3.7（3.8 依赖 Win7 补丁 KB2533623，未打补丁 import .pyd 会报「参数错误」）
   · PyInstaller 6 的 Analysis/PYZ 支持 `optimize=` 参数，5.x 不认（传了直接 TypeError）
-  · PyInstaller 5 在 Analysis 阶段会把 `python38.dll` 依赖的 api-ms-win-* / ucrtbase.dll
+  · PyInstaller 5 在 Analysis 阶段会把 `python3x.dll` 依赖的 api-ms-win-* / ucrtbase.dll
     从**本机 System32** 拷进产物 —— 那是 Win10/11 版，放到 Win7 上会加载失败。
     Win7 必须用 Windows SDK 自带的 UCRT 可再发行文件（app-local 部署）替换它们。
 

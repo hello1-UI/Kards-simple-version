@@ -2,11 +2,13 @@
 """Win7 兼容产物静态自检（不运行 exe，纯 PE / 文件内容检查）
 
 检查对象（默认）：
-  · pyinst/dist_win7/KARDS/        游戏绿色包（Python 3.8 + PyInstaller 5，扁平布局）
+  · pyinst/dist_win7/KARDS/        游戏绿色包（Python 3.7 + PyInstaller 5，扁平布局）
   · pyinst/dist_tools_win7/*.exe   安装器 / 卸载器（单文件）
 
 检查项：
-  A. 布局与运行时：有 python38.dll、没有 _internal/、没有其它 python3x.dll
+  A. 布局与运行时：有 python37.dll、没有 _internal/、没有其它 python3x.dll
+     （为什么不是 3.8：3.8 加载 .pyd 依赖 Win7 补丁 KB2533623，未打补丁会报「参数错误」；
+       3.7 用 LOAD_WITH_ALTERED_SEARCH_PATH，Win7 SP1 原生可跑）
   B. PE 头：所有 exe/dll/pyd 为 x64，OS / 子系统版本 ≤ 6.1（Windows 7）
   C. UCRT app-local：ucrtbase.dll 与 api-ms-win-* 全部与 Windows SDK 可再发行目录
      逐字节一致（PyInstaller 5 会把本机 System32 的 Win10/11 版拷进来，Win7 上会加载失败）
@@ -119,12 +121,12 @@ def main():
     if not os.path.isdir(GAME_DIR):
         return finish()
     names = {n.lower() for n in os.listdir(GAME_DIR)}
-    ok("含 python38.dll（Python 3.8 运行时）", "python38.dll" in names)
+    ok("含 python37.dll（Python 3.7 运行时）", "python37.dll" in names)
     ok("含 KARDS.exe", "kards.exe" in names)
     ok("扁平 onedir（没有 _internal/）", "_internal" not in names)
     others = sorted(n for n in names
                     if n.startswith("python3") and n.endswith(".dll")
-                    and n not in ("python38.dll", "python3.dll"))
+                    and n not in ("python37.dll", "python3.dll"))
     ok("无其它版本 python3x.dll", not others, ", ".join(others))
     ok("含 ucrtbase.dll（app-local）", "ucrtbase.dll" in names)
 
