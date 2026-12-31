@@ -196,11 +196,12 @@ def main():
         for attempt in range(1, 4):
             print(f"  上传 {name} (第 {attempt} 次, {len(blob)/1048576:.1f} MB) ...",
                   end="", flush=True)
+            ext = os.path.splitext(name)[1].lower()
+            ctype = {".txt": "text/plain; charset=utf-8",
+                     ".mp4": "video/mp4",
+                     ".png": "image/png"}.get(ext, "application/zip")
             st, res = api("POST", f"{up}?name={urllib.parse.quote(name)}",
-                          raw=blob,
-                          ctype=("text/plain; charset=utf-8"
-                                 if name.lower().endswith(".txt") else "application/zip"),
-                          timeout=900)
+                          raw=blob, ctype=ctype, timeout=900)
             if st in (200, 201):
                 print(f" OK {res.get('size', 0)/1048576:.1f} MB")
                 done = True

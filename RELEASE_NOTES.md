@@ -1,3 +1,33 @@
+# KARDS 简化版 v1.8.2.5
+
+## ⚡ 全项目性能优化
+- **棋盘渲染提速约 57%**：新增颜色解析、文本 Surface、折行/截断三级有界缓存；
+  换主题自动清空，画面与规则完全不变。1280×880 实测单帧 **5.45 → 2.35 ms**，
+  老机器（含 Win7 软件渲染）帧率与 CPU 占用明显改善。
+- **引擎费用热路径提速约 21%**：`get_cost()` 内联 perk 分支、德国折扣命中即返回；
+  AI vs AI 60 局均值 **1.73 → 1.36 ms/局**，同种子牌序与对局结果完全一致。
+- **大厅广播纯只读**：段位快照改用 `rank_get(roll=False)`，不再在广播期间触发跨赛季写库，
+  避免与对局结算争 SQLite 写锁。
+- **三语文案修复**：消除 `host_fail` / `host_fail_title` 键冲突，
+  「建立服务器失败」弹窗不再被直连主机文案覆盖（中 / 英 / 日三语）。
+
+## 🪟 Win7 pygame 对战窗口：多级回退 + 随包诊断工具
+- 针对「Win7 点开局后 pygame 窗口弹不出、无报错」：`kards_board._create_display()` 逐档尝试
+  标准窗口 → 去 `RESIZABLE` → 禁用 D3D11 软件渲染 → Win32 驱动 960×660 → 800×600；
+  全部失败时弹原生中文诊断框（列明原因与 Win7 处置建议），不再静默无窗口/闪退。
+- 随绿色包附 `KARDS_pygame诊断.exe`：双击自动检测系统版本、桌面堆 `SetPropW` 探针、
+  DirectX DLL、SDL2 文件与 5 档建窗结果，输出 `KARDS_pygame诊断.txt`。
+- 顺手修复 `PygameBoard.show_banner` 的 `color` 默认参数，全应用终验 WARN 归零。
+
+## ✅ 验收
+- 全应用终验 **418 PASS / 0 WARN / 0 FAIL**（Python 3.13 与 3.7 双过），新增 27 项优化回归双过；
+  引擎性能 104、内核 38、棋盘 240、服务器 77、大厅 59+4、i18n 17、关键词 36 全 0 失败。
+- Win7 构建链不变（Python 3.7.9 + PyInstaller 5.13.2、46 个 SDK UCRT、PE 5.2、扁平布局，Win7 仅需 SP1 64 位）：
+  `test_win7_compat` 14/14；冻结包 `--smoke` / `--board-smoke` / `--host-selftest` / `--check-music` 全 rc=0；
+  诊断 exe 本机 5/5 档建窗 OK。
+
+---
+
 # KARDS 简化版 v1.8.2.4
 
 ## 🪟 Win7：启动前自检 Tcl/Tk 运行库，缺文件时给中文提示
