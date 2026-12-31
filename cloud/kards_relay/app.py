@@ -35,6 +35,11 @@ if HERE not in sys.path:
 
 import kards_server as ks  # noqa: E402
 
+try:
+    import admin_api  # noqa: E402  # 本地管理接口（可选，需 KARDS_ADMIN_TOKEN）
+except ImportError:
+    admin_api = None
+
 # ---- 公网桥接安全 --------------------------------------------------------
 # 桥接进来的连接源全部是 127.0.0.1（对内嵌服务器而言）。is_local_peer
 # 只为「玩家在自己开的服上免密恢复」设计，云端不成立 —— 直接禁用。
@@ -366,6 +371,12 @@ class Handler(BaseHTTPRequestHandler):
             ip_session_open(ip, s.sid)
             _SID_IP[s.sid] = ip
             self._json(200, {"sid": s.sid})
+            return
+        if u.path == "/admin":
+            if admin_api:
+                admin_api.handle_admin(self, body, self.client_address[0])
+            else:
+                self._json(404, {"err": "admin disabled"})
             return
         try:
             obj = json.loads(body.decode("utf-8"))

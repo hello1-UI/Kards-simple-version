@@ -77,3 +77,10 @@ debug/_tools/
 # 本地演示 / 测试产生的玩家数据
 /checkin.json
 /profile.json
+
+# vitural:6000 云端管理员修改器（本地工具，不入库、不上传 Release）
+# 云端管理逻辑与 UI 均不公开；口令由环境变量 KARDS_ADMIN_TOKEN 注入
+cloud/kards_relay/admin_api.py
+/vitural6000_admin_ui.py
+/vitural6000_admin_test.py
+/debug/shot_vitural_admin.py
