@@ -42,6 +42,7 @@ DIST_GAME = os.path.join(PYINST, "dist_win7")
 WORK_GAME = os.path.join(PYINST, "build_win7")
 DIST_TOOLS = os.path.join(PYINST, "dist_tools_win7")
 WORK_TOOLS = os.path.join(PYINST, "build_tools_win7")
+WORK_DIAG = os.path.join(PYINST, "build_diag_win7")
 
 PROBE_CODE = (
     "import sys, tkinter, pygame, PyInstaller\n"
@@ -168,6 +169,8 @@ def verify_game(py):
         raise SystemExit("产物里没有 python37.dll —— 不是预期的 Python 3.7 构建")
     if os.path.isdir(os.path.join(game_dir, "_internal")):
         raise SystemExit("PyInstaller 5 不应生成 _internal/（请检查是否误用了 PyInstaller 6）")
+    if not os.path.isfile(os.path.join(game_dir, "KARDS_pygame诊断.exe")):
+        raise SystemExit("缺少 KARDS_pygame诊断.exe（Win7 pygame 排障工具）")
     env = dict(os.environ)
     env["KARDS_DATA_DIR"] = tempfile.mkdtemp(prefix="kards_win7_verify_")
     r = subprocess.run([exe, "--smoke"], capture_output=True, text=True,
@@ -191,6 +194,9 @@ def main():
     print(f"产物目录: {DIST_GAME}")
 
     build_spec(py, os.path.join(PYINST, "kards_gui.spec"), DIST_GAME, WORK_GAME)
+    # Win7 pygame 排障工具：放进游戏目录，随 KARDS.zip 一起分发
+    build_spec(py, os.path.join(PYINST, "win7_pygame_diag.spec"),
+               os.path.join(DIST_GAME, "KARDS"), WORK_DIAG)
     if do_verify:
         verify_game(py)
 

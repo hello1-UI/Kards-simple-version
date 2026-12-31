@@ -545,10 +545,11 @@ class PygameBoard:
             self.log_lines = self.log_lines[-400:]
         self.log_scroll = 0
 
-    def show_banner(self, text, color, ms=900):
+    def show_banner(self, text, color=None, ms=900):
         if not self._anim_on():
             return
-        self.banner = {"text": text, "color": color, "until": self.t_now + ms}
+        self.banner = {"text": text, "color": color or GOLD,
+                       "until": self.t_now + ms}
 
     def float_text(self, anchor, text, color, ms=900):
         """anchor: Ref（tkinter 模式是控件；这里统一是 Ref）"""
@@ -1366,15 +1367,87 @@ class PygameBoard:
 
     # ================= 主循环 =================
 
+    def _create_display(self):
+        """创建 pygame 窗口：逐级降级重试，彻底失败弹中文诊断（不静默崩溃）。
+
+        Win7（裸 SP1 / 老显卡驱动 / 虚拟机 / RDP）上 SDL2 建窗可能因 D3D11
+        不可用、RESIZABLE、窗口大于桌面或桌面堆耗尽抛 pygame.error。发行版
+        GUI 没有控制台，异常被 Tk 回调吞掉后玩家只看到「点开局没反应/闪退」。
+        """
+        if os.environ.get("SDL_VIDEODRIVER", "").strip().lower() == "dummy":
+            attempts = [("dummy 测试驱动", {}, (self.W, self.H), pygame.RESIZABLE)]
+        else:
+            attempts = [
+                ("标准窗口", {}, (self.W, self.H), pygame.RESIZABLE),
+                ("无缩放边框", {}, (self.W, self.H), 0),
+                ("软件渲染 / 禁用 D3D11",
+                 {"SDL_HINT_VIDEO_WIN_D3D11": "0",
+                  "SDL_HINT_RENDER_DRIVER": "software"},
+                 (self.W, self.H), 0),
+                ("Win32 驱动 960x660",
+                 {"SDL_VIDEODRIVER": "windows",
+                  "SDL_HINT_VIDEO_WIN_D3D11": "0",
+                  "SDL_HINT_RENDER_DRIVER": "software"},
+                 (960, 660), 0),
+                ("Win32 驱动 800x600",
+                 {"SDL_VIDEODRIVER": "windows",
+                  "SDL_HINT_VIDEO_WIN_D3D11": "0",
+                  "SDL_HINT_RENDER_DRIVER": "software"},
+                 (800, 600), 0),
+            ]
+        errors = []
+        for label, hints, size, flags in attempts:
+            try:
+                for k, v in hints.items():
+                    os.environ[k] = v
+                if pygame.display.get_init():
+                    pygame.display.quit()
+                pygame.display.init()
+                surf = pygame.display.set_mode(size, flags)
+                pygame.display.set_caption("KARDS 简化版 — 战场")
+                if surf is not None:
+                    return surf
+                errors.append(f"{label}: set_mode 返回 None")
+            except Exception as exc:                       # noqa: BLE001
+                errors.append(f"{label}: {type(exc).__name__}: "
+                              f"{str(exc).splitlines()[0] if str(exc) else ''}")
+        detail = "\n".join(errors)
+        msg = ("无法创建对战窗口（pygame / SDL 显示初始化失败）。\n\n"
+               "逐级尝试均失败：\n" + detail + "\n\n"
+               "Win7 上的常见处置：\n"
+               "  1) 更新显卡驱动，确认已装 SP1 与 Platform Update (KB2670838)；\n"
+               "  2) 关掉占用窗口极多的程序（虚拟机/浏览器等）后注销重登 —— "
+               "Windows 桌面堆耗尽也会导致 SetProp 失败；\n"
+               "  3) 远程桌面/虚拟机下尝试改为本地控制台会话或开启图形加速；\n"
+               "  4) 运行同目录的「KARDS_pygame诊断.exe」并把结果发给开发者。")
+        try:
+            print("[pygame] " + msg, file=sys.stderr)
+        except Exception:                                  # noqa: BLE001
+            pass
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                None, msg, "KARDS 简化版 · 对战窗口无法创建", 0x10)
+        except Exception:                                  # noqa: BLE001
+            pass
+        return None
+
     def run(self, pump=None, fps=60, max_frames=None):
         """阻塞主循环。pump：每帧回调（App 传 self.update 泵 Tk 事件）。
 
         max_frames：测试/冒烟用帧数上限（None=不限）。
         """
-        pygame.init()
-        flags = pygame.RESIZABLE
-        self.screen = pygame.display.set_mode((self.W, self.H), flags)
-        pygame.display.set_caption("KARDS 简化版 — 战场")
+        try:
+            pygame.init()
+        except Exception as exc:                           # noqa: BLE001
+            try:
+                print(f"[pygame] pygame.init 部分失败: {exc}", file=sys.stderr)
+            except Exception:                              # noqa: BLE001
+                pass
+        self.screen = self._create_display()
+        if self.screen is None:
+            self.running = False
+            return
         self.clock = pygame.time.Clock()
         self._lunge_state = getattr(self, "_lunge_state", {})
         frames = 0
