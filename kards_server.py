@@ -520,9 +520,14 @@ ROOMS_BY_CODE = {} # 邀请码 -> Room
 
 
 def _rank_brief(name):
-    """大厅列表用的精简段位信息（失败不该拖垮大厅）。"""
+    """大厅列表用的精简段位信息（失败不该拖垮大厅）。
+
+    用 roll=False 保持快照纯只读：大厅广播每名在线玩家都会调一次，
+    若在广播线程里触发跨赛季结算写库，会与对局结算争 SQLite 写锁。
+    赛季结算仍在 rank_get() / rank_add() 等真实读取路径上照常发生。
+    """
     try:
-        st = DB.rank_get(name)
+        st = DB.rank_get(name, roll=False)
         return {"tier": st["tier"], "stars": st["stars"],
                 "lb": st["lb_pts"] if st["lb_active"] else None}
     except Exception:                # noqa: BLE001

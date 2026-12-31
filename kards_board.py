@@ -85,14 +85,24 @@ def find_asset(*parts):
     return None
 
 
+_C_COLOR_CACHE = {}
+
+
 def C(hexstr):
-    """'#rrggbb'（或已是 (r,g,b)）→ (r, g, b)"""
+    """'#rrggbb'（或已是 (r,g,b)）→ (r, g, b)；纯色字符串结果缓存（每帧大量调用）"""
     if isinstance(hexstr, (tuple, list)):
         return tuple(hexstr[:3])
-    hexstr = hexstr.lstrip("#")
-    if len(hexstr) == 3:                      # #rgb → #rrggbb
-        hexstr = "".join(ch * 2 for ch in hexstr)
-    return (int(hexstr[0:2], 16), int(hexstr[2:4], 16), int(hexstr[4:6], 16))
+    got = _C_COLOR_CACHE.get(hexstr)
+    if got is not None:
+        return got
+    s = hexstr.lstrip("#")
+    if len(s) == 3:                           # #rgb → #rrggbb
+        s = "".join(ch * 2 for ch in s)
+    got = (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+    if len(_C_COLOR_CACHE) >= 512:
+        _C_COLOR_CACHE.clear()
+    _C_COLOR_CACHE[hexstr] = got
+    return got
 
 
 def kw_text(keywords):
@@ -182,11 +192,57 @@ def _resolve_cjk_font():
 
 _CJK_FONT_PATH = None             # None=未探测 ""=探测过但没有
 
+# 文本渲染缓存：棋盘每帧会重复绘制大量相同文字（卡名、数值、日志、按钮），
+# FreeType 光栅化与逐字宽度测量是绘制路径最大开销。key 含**实际 RGB**，
+# 换主题后自动命中新条目；容量有界，避免长对局内存无限增长。
+_TEXT_CACHE = {}
+_WRAP_CACHE = {}
+_TRUNC_CACHE = {}
+_TEXT_CACHE_MAX = 1024
+_WRAP_CACHE_MAX = 512
+
+
+def clear_text_cache():
+    """换主题或重建字体时清空文本缓存（颜色 key 本身已隔离，此处只为省内存）"""
+    _TEXT_CACHE.clear()
+    _WRAP_CACHE.clear()
+    _TRUNC_CACHE.clear()
+
+
+class _CachedFont:
+    """pygame.font.Font 的缓存代理：render/size 接口一致，调用点零改动。"""
+
+    __slots__ = ("_f", "_key")
+
+    def __init__(self, f, key):
+        self._f = f
+        self._key = key
+
+    def size(self, text):
+        return self._f.size(text)
+
+    def render(self, text, antialias, color, background=None):
+        col = C(color)
+        bg = C(background) if background is not None else None
+        key = (self._key, text, bool(antialias), col, bg)
+        s = _TEXT_CACHE.get(key)
+        if s is None:
+            s = self._f.render(text, antialias, col, bg)
+            if len(_TEXT_CACHE) >= _TEXT_CACHE_MAX:
+                _TEXT_CACHE.clear()
+            _TEXT_CACHE[key] = s
+        return s
+
+    def __getattr__(self, name):
+        return getattr(self._f, name)
+
 
 def font(size, bold=False):
     """带中文回退的字体（探测到的中文字体 → 捆绑字体 → 默认）。缓存。"""
     key = (size, bold)
     if key not in _font_cache:
+        if not pygame.font.get_init():
+            pygame.font.init()
         path = _resolve_cjk_font()
         try:
             if path:
@@ -198,12 +254,11 @@ def font(size, bold=False):
                     size, bold=bold)
         except Exception:
             f = pygame.font.Font(None, size)
-        _font_cache[key] = f
+        _font_cache[key] = _CachedFont(f, key)
     return _font_cache[key]
 
 
-def wrap_text(text, fnt, maxw):
-    """按像素宽度折行（中文逐字、英文按词）"""
+def _wrap_uncached(text, fnt, maxw):
     lines, cur = [], ""
     for ch in text:
         if ch == "\n":
@@ -220,12 +275,41 @@ def wrap_text(text, fnt, maxw):
     return lines or [""]
 
 
+def wrap_text(text, fnt, maxw):
+    """按像素宽度折行（中文逐字、英文按词）；缓存代理字体走结果缓存"""
+    fk = getattr(fnt, "_key", None)
+    if fk is None:
+        return _wrap_uncached(text, fnt, maxw)
+    key = (fk, text, maxw)
+    lines = _WRAP_CACHE.get(key)
+    if lines is None:
+        lines = _wrap_uncached(text, fnt, maxw)
+        if len(_WRAP_CACHE) >= _WRAP_CACHE_MAX:
+            _WRAP_CACHE.clear()
+        _WRAP_CACHE[key] = lines
+        return list(lines)
+    return list(lines)
+
+
 def truncate(text, fnt, maxw):
+    fk = getattr(fnt, "_key", None)
+    key = (fk, text, maxw) if fk is not None else None
+    if key is not None:
+        got = _TRUNC_CACHE.get(key)
+        if got is not None:
+            return got
     if fnt.size(text)[0] <= maxw:
-        return text
-    while text and fnt.size(text + "…")[0] > maxw:
-        text = text[:-1]
-    return text + "…"
+        out = text
+    else:
+        s = text
+        while s and fnt.size(s + "…")[0] > maxw:
+            s = s[:-1]
+        out = s + "…"
+    if key is not None:
+        if len(_TRUNC_CACHE) >= _WRAP_CACHE_MAX:
+            _TRUNC_CACHE.clear()
+        _TRUNC_CACHE[key] = out
+    return out
 
 
 def rr(surf, rect, color, radius=6, width=0, border_color=None):
@@ -532,6 +616,7 @@ class PygameBoard:
         所以不需要重建任何缓存，下一帧自然就是新配色。
         """
         theme.sync(globals())
+        clear_text_cache()
 
     # ================= 视图接口（与 KARDS.App 鸭子兼容） =================
 

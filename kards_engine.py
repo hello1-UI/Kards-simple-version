@@ -2045,19 +2045,22 @@ class Game:
     def get_cost(self, card, p):
         """按总部研发计算实际费用"""
         cost = card.cost
-        if getattr(card, "traits", None) and card.traits.get("cost_free"):
+        tr = getattr(card, "traits", None)
+        if tr and tr.get("cost_free"):
             return 0              # 第4空降猎兵团：选中单位费用为 0
         perk = p.hq_card.perk
-        if perk == "tank_discount" and card.kind == "unit" and card.unit_type == "坦克":
-            cost = max(1, cost - 1)
-        if perk == "support_discount" and card.kind in ("order", "counter"):
-            cost = max(1, cost - 1)
+        kind = card.kind
+        if perk == "tank_discount":
+            if kind == "unit" and card.unit_type == "坦克":
+                cost = max(1, cost - 1)
+        elif perk == "support_discount":
+            if kind == "order" or kind == "counter":
+                cost = max(1, cost - 1)
         # 第27燧发枪兵团：德国单位费用 -1（至少 1）——简化为在场即生效
-        if cost > 1 and card.kind == "unit" and card.nation == "德国":
+        if cost > 1 and kind == "unit" and card.nation == "德国":
             for u in p.board:
                 if u.defense > 0 and u.traits.get("ger_hand_discount"):
-                    cost -= 1
-                    break
+                    return cost - 1
         return cost
 
     def playable_cards(self, p):
