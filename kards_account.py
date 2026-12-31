@@ -243,16 +243,20 @@ def set_remote(remote, server=None):
     若在解绑时清掉，用户每次重连都得重新输密码 —— 实测踩过。
     真正要让会话失效时请显式调用 `_drop_session()`（logout 已如此处理）。
     """
-    global _REMOTE, _SERVER, _BACKEND
+    global _REMOTE, _SERVER, _BACKEND, _CURRENCY_REMOTE_OK, _CURRENCY_CACHE
     _REMOTE = remote
+    _CURRENCY_REMOTE_OK = None
+    _CURRENCY_CACHE.clear()
     if server is not None:
         _SERVER = server
     _BACKEND = "server" if remote is not None else "local"
 
 
 def _drop_session():
-    global _TOKEN
+    global _TOKEN, _CURRENCY_REMOTE_OK, _CURRENCY_CACHE
     _TOKEN = None
+    _CURRENCY_REMOTE_OK = None
+    _CURRENCY_CACHE.clear()
     _save_session({})
 
 
@@ -731,6 +735,8 @@ def _purge_local(name):
             hit = True
     if hit:
         _save_currency(cur)
+    for k in keys:
+        _CURRENCY_CACHE.pop(k, None)
     try:
         import kards_shop as _shop
         _shop.purge(name)
@@ -923,9 +929,12 @@ def leaderboard(limit=50):
 
 # ---------------------------------------------------------------- 货币 ----
 # 金币 / 钻石。设计取向：
-# - 只存本地（DATA_DIR/currency.json）：服务器还没有货币协议，硬塞进账号
-#   结构会造成"在线时改不动"的死数据。等服务器支持后再迁移同步。
-# - 游客也发币（按 guest 键存），但换账号/清档即没了 —— 引导注册。
+# - 服务器账号（后端 server）以云端数据库为权威，登录后通过 currency_get /
+#   currency_add 同步；同时把结果写回本地 currency.json 作离线缓存。
+# - 老账号云端货币列为空时，首次 currency_get 会带着本地余额让服务器导入，
+#   避免老玩家上线后钱被重置成见面礼。
+# - 旧服务器不认识 currency_* 协议时自动回退本地，不破坏兼容。
+# - 游客 / 本地账号仍只存本地（DATA_DIR/currency.json），换账号/清档即没了。
 
 CURRENCY_START = {"gold": 300, "diamonds": 10}   # 初次见面的见面礼
 
@@ -953,6 +962,10 @@ def _currency_key(name=None):
     # ⚠ 显式传名优先于"当前是不是游客"：删号/登出后 `_is_guest` 为 True，
     # 但调用方完全可能在问"乙乙的钱包"（结算旧账号、测试、清理），
     # 这时必须读乙乙那一份，不能一律塞到 guest 池里（曾把别人的账读丢）。
+    # 已登录服务器账号（持有 token）即使临时断线也继续用 server: 键，
+    # 避免断线瞬间钱包跳到 local:<name> 读到旧余额。
+    if _TOKEN:
+        return "server:%s" % name
     return f"{backend()}:{name}"
 
 
@@ -993,22 +1006,78 @@ def _save_currency(d):
         pass            # 磁盘只读时钱丢了就丢了，别为它崩掉对局结算
 
 
+_CURRENCY_REMOTE_OK = None      # None=未探测 / True=服务器支持 / False=旧服务器
+_CURRENCY_CACHE = {}            # key -> (ts, {"gold","diamonds"})，避免一次操作多次 RPC
+_CURRENCY_CACHE_TTL = 0.6
+
+
+def _save_currency_cache(key, c):
+    """把单个钱包的余额写回本地缓存文件（不动其它账号）。"""
+    d = _load_currency()
+    d[key] = {"gold": int(c["gold"]), "diamonds": int(c["diamonds"])}
+    _save_currency(d)
+
+
+def _remote_currency_sync(local):
+    """在线服务器账号向云端拉取货币；旧服务器/断线返回 None 以回退本地。"""
+    global _CURRENCY_REMOTE_OK
+    if not online() or _CURRENCY_REMOTE_OK is False:
+        return None
+    rep = _rpc({"m": "currency_get", "gold": local["gold"],
+                "diamonds": local["diamonds"]},
+               timeout=1.5, key="currency_get")
+    if rep is None:
+        _CURRENCY_REMOTE_OK = False
+        return None
+    if rep.get("m") != "currency":
+        return None
+    _CURRENCY_REMOTE_OK = True
+    return {"gold": max(0, int(rep.get("gold", 0))),
+            "diamonds": max(0, int(rep.get("diamonds", 0)))}
+
+
 def get_currency(name=None):
-    """返回 {"gold": n, "diamonds": n}；从未记录过的账号给初始金额"""
-    c = _load_currency().get(_currency_key(name)) or CURRENCY_START
-    return {"gold": int(c.get("gold", 0)), "diamonds": int(c.get("diamonds", 0))}
+    """返回 {"gold": n, "diamonds": n}；服务器账号优先云端，其余读本地。"""
+    key = _currency_key(name)
+    local = _load_currency().get(key) or CURRENCY_START
+    local = {"gold": int(local.get("gold", 0)), "diamonds": int(local.get("diamonds", 0))}
+    if online() and key.startswith("server:"):
+        now = time.time()
+        hit = _CURRENCY_CACHE.get(key)
+        if hit and now - hit[0] < _CURRENCY_CACHE_TTL:
+            return dict(hit[1])
+        c = _remote_currency_sync(local)
+        if c is not None:
+            _CURRENCY_CACHE[key] = (now, c)
+            if c != local:
+                _save_currency_cache(key, c)
+            return c
+        _CURRENCY_CACHE[key] = (now, local)
+    return local
 
 
 def currency_add(gold=0, diamonds=0, name=None):
     """加（或减，传负数）货币，返回更新后的 {"gold": n, "diamonds": n}"""
-    d = _load_currency()
-    k = _currency_key(name)
-    c = d.get(k) or dict(CURRENCY_START)
-    c["gold"] = max(0, int(c.get("gold", 0)) + gold)
-    c["diamonds"] = max(0, int(c.get("diamonds", 0)) + diamonds)
-    d[k] = c
-    _save_currency(d)
-    return {"gold": c["gold"], "diamonds": c["diamonds"]}
+    global _CURRENCY_REMOTE_OK
+    key = _currency_key(name)
+    local = _load_currency().get(key) or dict(CURRENCY_START)
+    if online() and key.startswith("server:"):
+        rep = _rpc({"m": "currency_add", "gold": int(gold), "diamonds": int(diamonds)},
+                   timeout=2.0, key="currency_add")
+        if rep is not None and rep.get("m") == "currency":
+            c = {"gold": max(0, int(rep.get("gold", 0))),
+                 "diamonds": max(0, int(rep.get("diamonds", 0)))}
+            _CURRENCY_REMOTE_OK = True
+            _CURRENCY_CACHE[key] = (time.time(), c)
+            _save_currency_cache(key, c)
+            return c
+        if rep is None:
+            _CURRENCY_REMOTE_OK = False
+    c = {"gold": max(0, int(local.get("gold", 0)) + int(gold)),
+         "diamonds": max(0, int(local.get("diamonds", 0)) + int(diamonds))}
+    _CURRENCY_CACHE[key] = (time.time(), c)
+    _save_currency_cache(key, c)
+    return c
 
 
 def currency_reward(result, name=None):

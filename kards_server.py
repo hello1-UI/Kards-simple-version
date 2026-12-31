@@ -154,6 +154,11 @@ class Store:
             # email 列：邮箱验证码（绑定 / 找回密码）用，2026-11 加
             if "email" not in cols:
                 self.conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+            # 货币列：金币 / 钻石；NULL = 老账号尚未初始化，首次由客户端本地钱包导入
+            if "gold" not in cols:
+                self.conn.execute("ALTER TABLE users ADD COLUMN gold INTEGER")
+            if "diamonds" not in cols:
+                self.conn.execute("ALTER TABLE users ADD COLUMN diamonds INTEGER")
             self.conn.commit()
 
     def q(self, sql, args=()):
@@ -284,6 +289,35 @@ class Store:
             self.conn.execute("DELETE FROM decks WHERE name=?", (name,))
             self.conn.commit()
         return deleted
+
+    # ---- 货币（云端权威；NULL = 老账号首次同步时由客户端本地钱包导入） ----
+
+    CURRENCY_START = (300, 10)      # 与 kards_account.CURRENCY_START 一致
+
+    def currency(self, name, init_gold=None, init_diamonds=None):
+        rows = self.q("SELECT gold,diamonds FROM users WHERE name=?", (name,))
+        if not rows:
+            return None
+        g, d = rows[0]["gold"], rows[0]["diamonds"]
+        if g is None or d is None:
+            g = self.CURRENCY_START[0] if init_gold is None else int(init_gold)
+            d = self.CURRENCY_START[1] if init_diamonds is None else int(init_diamonds)
+            g, d = max(0, g), max(0, d)
+            self.x("UPDATE users SET gold=?,diamonds=? WHERE name=?", (g, d, name))
+        return {"gold": int(g), "diamonds": int(d)}
+
+    def currency_add(self, name, gold=0, diamonds=0):
+        cur = self.currency(name) or {"gold": self.CURRENCY_START[0],
+                                      "diamonds": self.CURRENCY_START[1]}
+        g = max(0, cur["gold"] + int(gold))
+        d = max(0, cur["diamonds"] + int(diamonds))
+        self.x("UPDATE users SET gold=?,diamonds=? WHERE name=?", (g, d, name))
+        return {"gold": g, "diamonds": d}
+
+    def currency_set(self, name, gold, diamonds):
+        g, d = max(0, int(gold)), max(0, int(diamonds))
+        self.x("UPDATE users SET gold=?,diamonds=? WHERE name=?", (g, d, name))
+        return {"gold": g, "diamonds": d}
 
     def stats(self, name):
         rows = self.q("SELECT win,lose,draw FROM users WHERE name=?", (name,))
@@ -984,6 +1018,26 @@ class ClientHandler(socketserver.BaseRequestHandler):
                 log(f"邮箱绑定成功: {self.name} -> {mask_email(email)}")
                 self.send({"m": "bind_email_ok", "email": mask_email(email)})
                 self.send({"m": "bind_email_ok", "email": mask_email(email)})
+        elif t == "currency_get":
+            # 在线账号货币以云端为准；老账号列为空时导入客户端本地钱包
+            try:
+                ig = max(0, int(msg.get("gold", 300)))
+                idm = max(0, int(msg.get("diamonds", 10)))
+            except (TypeError, ValueError):
+                ig, idm = 300, 10
+            c = DB.currency(self.name, init_gold=ig, init_diamonds=idm) or {
+                "gold": ig, "diamonds": idm}
+            self.send({"m": "currency", "gold": c["gold"], "diamonds": c["diamonds"]})
+        elif t == "currency_add":
+            try:
+                dg = int(msg.get("gold", 0))
+                dd = int(msg.get("diamonds", 0))
+            except (TypeError, ValueError):
+                dg = dd = 0
+            dg = max(-100000, min(100000, dg))
+            dd = max(-100000, min(100000, dd))
+            c = DB.currency_add(self.name, dg, dd)
+            self.send({"m": "currency", "gold": c["gold"], "diamonds": c["diamonds"]})
         elif t == "stats_add":
             DB.stats_add(self.name, msg.get("result"))
             self.send({"m": "stats", "stats": DB.stats(self.name)})
