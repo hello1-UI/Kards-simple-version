@@ -79,8 +79,10 @@ debug/_tools/
 /profile.json
 
 # vitural:6000 云端管理员修改器（本地工具，不入库、不上传 Release）
-# 云端管理逻辑与 UI 均不公开；口令由环境变量 KARDS_ADMIN_TOKEN 注入
+# 云端管理逻辑与 UI 均不公开；口令由环境变量 KARDS_ADMIN_TOKEN 或
+# 同目录 admin_token.txt 注入（后者仅供云端沙箱部署，绝不入库）
 cloud/kards_relay/admin_api.py
+cloud/kards_relay/admin_token.txt
 /vitural6000_admin_ui.py
 /vitural6000_admin_test.py
 /debug/shot_vitural_admin.py
